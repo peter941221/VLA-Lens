@@ -1,3 +1,5 @@
 /gitignore/
 /AGENTS.md
 /MEMORY.md
+node_modules/
+dist/

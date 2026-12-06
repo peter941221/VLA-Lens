@@ -1,5 +1,16 @@
 # VLA-Lens
 
-VLA-Lens is an early-stage project for inspecting vision-language-action policies in browser-based robot simulation. The first milestone is a replay viewer that links camera observations, spatial overlays, and predicted robot motion to the same timeline.
+VLA-Lens is a browser workbench for inspecting vision-language-action policies in robot simulation. The first milestone is a SO-101 tabletop fixture with a MuJoCo WebAssembly worker, a Three.js viewport, two camera snapshots, pointer perturbation, and JSON episode export.
 
-This repository currently contains the project overview. Implementation and demos are planned.
+## Run
+
+```powershell
+npm install
+npm run dev
+```
+
+The implementation currently uses the pinned upstream SO-101 scene assets in `public/assets/so101/`. `scripts/build_so101_scene.py` reproduces the assembled MJCF with MuJoCo 3.3.7. The browser worker uses `@mujoco/mujoco` 4.1.0 and loads the WASM runtime from `public/assets/wasm/`.
+
+`npm run check` runs TypeScript checks. `npm run build` creates a static production bundle.
+
+See [the technical design and development plan](gitignore/VLA-Lens_Technical_Plan.md) for the observation contract, coordinate conversion, timing model, and phase acceptance criteria.

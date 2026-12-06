@@ -1,0 +1,187 @@
+import loadMujoco from "@mujoco/mujoco";
+import { toSo101Controls } from "./action";
+import { PHYSICS_DT, type WorkerMessage, type WorkerRequest, type WorkerSnapshot } from "./protocol";
+
+let sessionId = 0;
+let physicsStep = 0;
+let model: any;
+let data: any;
+let mujoco: any;
+let dragTarget: [number, number, number] | null = null;
+let lastAction = toSo101Controls([0, -60, 60, 35, 0, 30]);
+let timeBudget = 0;
+let pendingSessionId: number | null = null;
+self.addEventListener("error", (event) => {
+  send({ type: "error", message: `Worker runtime error: ${event.message}` });
+});
+const bodyNames = ["red_cube", "green_cube", "blue_cube", "yellow_cube", "box", "base", "shoulder", "upper_arm", "lower_arm", "wrist", "gripper"];
+const jointNames = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"];
+const fixtureAssetFiles = [
+  "assembled_scene.xml", "textures/wood.png",
+  "robotstudio_so101/assets/base_motor_holder_so101_v1.stl", "robotstudio_so101/assets/base_so101_v2.stl",
+  "robotstudio_so101/assets/motor_holder_so101_base_v1.stl", "robotstudio_so101/assets/motor_holder_so101_wrist_v1.stl",
+  "robotstudio_so101/assets/moving_jaw_so101_gripper_part0_v1.stl", "robotstudio_so101/assets/moving_jaw_so101_gripper_part1_v1.stl",
+  "robotstudio_so101/assets/moving_jaw_so101_gripper_v1.stl", "robotstudio_so101/assets/moving_jaw_so101_v1.stl",
+  "robotstudio_so101/assets/rotation_pitch_so101_v1.stl", "robotstudio_so101/assets/sts3215_03a_no_horn_v1.stl",
+  "robotstudio_so101/assets/sts3215_03a_v1.stl", "robotstudio_so101/assets/under_arm_so101_v1.stl",
+  "robotstudio_so101/assets/upper_arm_so101_v1.stl", "robotstudio_so101/assets/waveshare_mounting_plate_so101_v2.stl",
+  "robotstudio_so101/assets/wrist_roll_follower_so101_camera_mount.stl", "robotstudio_so101/assets/wrist_roll_follower_so101_gripper_part0_v1.stl",
+  "robotstudio_so101/assets/wrist_roll_follower_so101_gripper_v1.stl", "robotstudio_so101/assets/wrist_roll_follower_so101_v1.stl",
+  "robotstudio_so101/assets/wrist_roll_pitch_so101_v2.stl",
+];
+
+function tuple(source: ArrayLike<number>): number[] { return Array.from(source); }
+
+function assertReferences(): void {
+  const required = [
+    ...["red_cube", "green_cube", "blue_cube", "yellow_cube"].map((name) => [mujoco.mjtObj.mjOBJ_BODY, name] as const),
+    ...jointNames.map((name) => [mujoco.mjtObj.mjOBJ_JOINT, name] as const),
+    [mujoco.mjtObj.mjOBJ_CAMERA, "front"], [mujoco.mjtObj.mjOBJ_CAMERA, "wrist_cam"],
+  ];
+  for (const [kind, name] of required) if (mujoco.mj_name2id(model, kind, name) < 0) throw new Error(`Fixture model is missing required element: ${name}`);
+}
+
+function snapshot(): WorkerMessage {
+  const bodies: Record<string, any> = {};
+  for (const name of bodyNames) {
+    const body = data.body(name);
+    bodies[name] = { position: tuple(body.xpos), quaternion: tuple(body.xquat) };
+  }
+  const cameras: Record<string, any> = {};
+  for (const name of ["front", "wrist_cam"]) {
+    const camera = data.cam(name);
+    const cameraKey = name === "wrist_cam" ? "wrist" : "front";
+    cameras[cameraKey] = {
+      position: tuple(data.cam_xpos).slice(camera.id * 3, camera.id * 3 + 3),
+      rotation: tuple(data.cam_xmat).slice(camera.id * 9, camera.id * 9 + 9),
+      fovy: Number(model.cam_fovy[camera.id]), width: 640, height: 480,
+    };
+  }
+  const geomPoses: NonNullable<WorkerSnapshot["geomPoses"][number]>[] = Array.from({ length: model.ngeom }, (_, id) => {
+    if (model.geom_group[id] >= 3) return null;
+    const geom = model.geom(id);
+    return {
+      id, type: Number(model.geom_type[id]), meshId: Number(model.geom_dataid[id]),
+      position: tuple(data.geom_xpos).slice(id * 3, id * 3 + 3),
+      quaternion: tuple(data.geom_xquat).slice(id * 4, id * 4 + 4),
+      size: tuple(geom.size).slice(0, 3),
+      rgba: tuple(geom.rgba).slice(0, 4),
+    };
+  }).filter((pose: any): pose is NonNullable<WorkerSnapshot["geomPoses"][number]> => pose !== null);
+  const joints = Object.fromEntries(jointNames.map((name) => {
+    const joint = model.jnt(name);
+    return [name, Number(data.qpos[model.jnt_qposadr[joint.id]])];
+  }));
+  return { type: "snapshot", sessionId, physicsStep, simTime: physicsStep * PHYSICS_DT, qpos: tuple(data.qpos), bodies, cameras, geomPoses, joints };
+}
+
+function send(message: WorkerMessage): void {
+  if (message.type === "ready") {
+    const transfer = message.meshes.flatMap((mesh) => [mesh.positions.buffer, mesh.indices.buffer]);
+    (self as unknown as { postMessage(message: unknown, transfer?: Transferable[]): void }).postMessage(message, transfer as Transferable[]);
+    return;
+  }
+  self.postMessage(message);
+}
+
+async function initialize(assetBaseUrl: string): Promise<void> {
+  const assetBase = new URL(assetBaseUrl);
+  const wasmUrl = new URL("assets/wasm/mujoco.wasm", assetBase).href;
+  mujoco = await loadMujoco({ locateFile: (path: string) => path.endsWith(".wasm") ? wasmUrl : path });
+  const assetRoot = new URL("assets/so101/", assetBase);
+  const vfs = new mujoco.MjVFS();
+  let xml = "";
+  try {
+    for (const file of fixtureAssetFiles) {
+      const response = await fetch(new URL(file, assetRoot));
+      if (!response.ok) throw new Error(`Asset request failed: ${file} (${response.status})`);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (file === "assembled_scene.xml") xml = new TextDecoder().decode(bytes);
+      vfs.addBuffer(file, bytes);
+    }
+    model = mujoco.MjModel.from_xml_string(xml, vfs);
+  } finally { vfs.delete(); }
+  if (!xml) throw new Error("The assembled SO-101 MJCF asset is empty");
+  data = new mujoco.MjData(model);
+  assertReferences();
+  mujoco.mj_forward(model, data);
+  mujoco.mj_camlight(model, data);
+  const meshes = Array.from({ length: model.nmesh }, (_, id) => {
+    const vertexStart = model.mesh_vertadr[id] * 3;
+    const vertexEnd = vertexStart + model.mesh_vertnum[id] * 3;
+    const faceStart = model.mesh_faceadr[id] * 3;
+    const faceEnd = faceStart + model.mesh_facenum[id] * 3;
+    return {
+      id,
+      positions: Float32Array.from(model.mesh_vert.subarray(vertexStart, vertexEnd)),
+      indices: Uint32Array.from(model.mesh_face.subarray(faceStart, faceEnd)),
+    };
+  });
+  send({ type: "ready", sessionId, model: "SO-101 tabletop / MuJoCo WASM", meshes });
+  if (pendingSessionId !== null) reset(pendingSessionId);
+  else send(snapshot());
+}
+
+function reset(nextSession: number): void {
+  sessionId = nextSession;
+  physicsStep = 0;
+  timeBudget = 0;
+  dragTarget = null;
+  lastAction = toSo101Controls([0, -60, 60, 35, 0, 30]);
+  mujoco.mj_resetData(model, data);
+  for (let index = 0; index < jointNames.length; index += 1) {
+    const joint = model.jnt(jointNames[index]);
+    data.qpos[model.jnt_qposadr[joint.id]] = lastAction[index];
+  }
+  data.ctrl.set(lastAction);
+  mujoco.mj_forward(model, data);
+  mujoco.mj_camlight(model, data);
+  send(snapshot());
+}
+
+function advance(steps: number): void {
+  const boundedSteps = Math.max(0, Math.min(25, steps));
+  const cube = data.body("red_cube");
+  for (let index = 0; index < boundedSteps; index += 1) {
+    data.xfrc_applied.fill(0);
+    if (dragTarget) {
+      const force = data.xfrc_applied;
+      const offset = cube.id * 6;
+      force[offset] = (dragTarget[0] - cube.xpos[0]) * 30 - cube.cvel[3] * 2;
+      force[offset + 1] = (dragTarget[1] - cube.xpos[1]) * 30 - cube.cvel[4] * 2;
+      force[offset + 2] = (dragTarget[2] - cube.xpos[2]) * 30 - cube.cvel[5] * 2;
+    }
+    mujoco.mj_step(model, data);
+    physicsStep += 1;
+  }
+  mujoco.mj_kinematics(model, data);
+  mujoco.mj_camlight(model, data);
+  if (boundedSteps > 0) send(snapshot());
+}
+
+function step(elapsedSeconds: number): void {
+  timeBudget += elapsedSeconds;
+  const steps = Math.max(0, Math.floor(timeBudget / PHYSICS_DT));
+  if (steps > 25) {
+    timeBudget = 0;
+    advance(25);
+    send({ type: "error", message: `Physics catch-up limited to 25 steps after ${elapsedSeconds.toFixed(3)} s frame` });
+    return;
+  }
+  timeBudget -= steps * PHYSICS_DT;
+  advance(steps);
+}
+
+self.onmessage = (event: MessageEvent<WorkerRequest>) => {
+  try {
+    const request = event.data;
+    if (request.type === "initialize") {
+      void initialize(request.assetBaseUrl).catch((error: unknown) => send({ type: "error", message: error instanceof Error ? error.message : String(error) }));
+    } else if (request.type === "reset" && model) reset(request.sessionId);
+    else if (request.type === "reset") pendingSessionId = request.sessionId;
+    else if (request.type === "step" && model) step(request.elapsedSeconds);
+    else if (request.type === "advance" && model) advance(request.steps);
+    else if (request.type === "drag") dragTarget = request.target;
+    else if (request.type === "apply-action" && model) { lastAction = toSo101Controls(request.action); data.ctrl.set(lastAction); }
+  } catch (error) { send({ type: "error", message: error instanceof Error ? error.message : String(error) }); }
+};
