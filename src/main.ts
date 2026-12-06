@@ -99,7 +99,9 @@ function makeDemoActionChunk(snapshot: WorkerSnapshot, firstActionTick: number):
 
 function snapshotToPolicyState(snapshot: WorkerSnapshot): number[] {
   const degrees = (name: string): number => (snapshot.joints[name] ?? 0) * 180 / Math.PI;
-  return [degrees("Rotation"), degrees("Pitch"), degrees("Elbow"), degrees("Wrist_Pitch"), degrees("Wrist_Roll"), degrees("Jaw")];
+  const jaw = snapshot.joints.Jaw ?? 0;
+  const jawPercent = Math.max(0, Math.min(100, (jaw + 0.174) / (1.75 + 0.174) * 100));
+  return [degrees("Rotation"), degrees("Pitch"), degrees("Elbow"), degrees("Wrist_Pitch"), degrees("Wrist_Roll"), jawPercent];
 }
 
 async function requestSmolVlaChunk(snapshot: WorkerSnapshot, firstActionTick: number): Promise<void> {

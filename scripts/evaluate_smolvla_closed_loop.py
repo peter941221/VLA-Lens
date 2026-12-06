@@ -31,6 +31,12 @@ BOX_FLOOR_TOP = 0.004
 RELEASE_DISTANCE = 0.05
 
 
+def policy_to_controls(values: list[float] | np.ndarray) -> np.ndarray:
+    controls = np.deg2rad(np.asarray(values, dtype=np.float64))
+    controls[5] = -0.174 + (float(values[5]) / 100) * (1.75 + 0.174)
+    return np.clip(controls, [-1.92, -3.32, -0.174, -1.66, -2.79, -0.174], [1.92, 0.174, 3.14, 1.66, 2.79, 1.75])
+
+
 def image_url(rgb: np.ndarray) -> str:
     buffer = io.BytesIO()
     Image.fromarray(rgb).save(buffer, format="JPEG", quality=90)
@@ -51,7 +57,10 @@ def is_placed(data: mujoco.MjData, model: mujoco.MjModel) -> bool:
 
 
 def state_degrees(data: mujoco.MjData, model: mujoco.MjModel) -> list[float]:
-    return [float(np.rad2deg(data.qpos[model.jnt_qposadr[model.jnt(name).id]])) for name in JOINT_NAMES]
+    values = [float(np.rad2deg(data.qpos[model.jnt_qposadr[model.jnt(name).id]])) for name in JOINT_NAMES[:5]]
+    jaw = float(data.qpos[model.jnt_qposadr[model.jnt("Jaw").id]])
+    values.append(float((jaw + 0.174) / (1.75 + 0.174) * 100))
+    return values
 
 
 def call_bridge(endpoint: str, payload: dict[str, object]) -> tuple[np.ndarray, float]:
@@ -65,10 +74,11 @@ def call_bridge(endpoint: str, payload: dict[str, object]) -> tuple[np.ndarray, 
 
 def rollout(model: mujoco.MjModel, renderer: mujoco.Renderer, endpoint: str, seconds: float, episode: int, initial_state: list[float]) -> dict[str, object]:
     data = mujoco.MjData(model)
-    for name, value in zip(JOINT_NAMES, initial_state):
+    initial_controls = policy_to_controls(initial_state)
+    for name, value in zip(JOINT_NAMES, initial_controls):
         joint_id = model.joint(name).id
-        data.qpos[model.jnt_qposadr[joint_id]] = np.deg2rad(value)
-    data.ctrl[:] = np.deg2rad(initial_state)
+        data.qpos[model.jnt_qposadr[joint_id]] = value
+    data.ctrl[:] = initial_controls
     mujoco.mj_forward(model, data)
     initial_cube = body_position(data, model, "red_cube").copy()
     max_cube_height = float(initial_cube[2])
@@ -113,7 +123,7 @@ def rollout(model: mujoco.MjModel, renderer: mujoco.Renderer, endpoint: str, sec
         action = action_chunk[action_index]
         if first_action is None:
             first_action = action.tolist()
-        data.ctrl[:] = np.clip(np.deg2rad(action), model.actuator_ctrlrange[:, 0], model.actuator_ctrlrange[:, 1])
+        data.ctrl[:] = np.clip(policy_to_controls(action), model.actuator_ctrlrange[:, 0], model.actuator_ctrlrange[:, 1])
         for _ in range(round(PHYSICS_STEPS_PER_TICK)):
             mujoco.mj_step(model, data)
         sim_ticks += 1

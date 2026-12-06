@@ -50,8 +50,10 @@ def main() -> None:
     parser.add_argument("--endpoint", default="http://127.0.0.1:8765/predict")
     args = parser.parse_args()
 
-    errors: list[np.ndarray] = []
-    hold_errors: list[np.ndarray] = []
+    arm_errors: list[np.ndarray] = []
+    jaw_errors: list[float] = []
+    arm_hold_errors: list[np.ndarray] = []
+    jaw_hold_errors: list[float] = []
     latencies: list[float] = []
     for episode in args.episodes:
         dataset = LeRobotDataset(
@@ -76,25 +78,31 @@ def main() -> None:
             }
             action, latency = predict(args.endpoint, payload)
             error = np.abs(action - target)
-            errors.append(error)
-            hold_errors.append(np.abs(state - target))
-            episode_errors.append(float(error.mean()))
+            arm_errors.append(error[:5])
+            jaw_errors.append(float(error[5]))
+            arm_hold_errors.append(np.abs(state[:5] - target[:5]))
+            jaw_hold_errors.append(float(abs(state[5] - target[5])))
+            episode_errors.append(float(error[:5].mean()))
             latencies.append(latency)
-        print(json.dumps({"episode": episode, "mae": float(np.mean(episode_errors))}))
+        print(json.dumps({"episode": episode, "armMaeDegrees": float(np.mean(episode_errors))}))
 
-    measured = np.asarray(errors)
-    hold = np.asarray(hold_errors)
+    arm = np.asarray(arm_errors)
+    arm_hold = np.asarray(arm_hold_errors)
+    jaw = np.asarray(jaw_errors)
+    jaw_hold = np.asarray(jaw_hold_errors)
     print(
         json.dumps(
             {
-                "samples": len(measured),
-                "mae": float(measured.mean()),
-                "hold_mae": float(hold.mean()),
-                "improvement": float(hold.mean() - measured.mean()),
-                "p90_frame_mae": float(np.percentile(measured.mean(axis=1), 90)),
+                "samples": len(arm),
+                "arm_mae_degrees": float(arm.mean()),
+                "arm_hold_mae_degrees": float(arm_hold.mean()),
+                "arm_baseline_improvement_degrees": float(arm_hold.mean() - arm.mean()),
+                "arm_p90_frame_mae_degrees": float(np.percentile(arm.mean(axis=1), 90)),
+                "jaw_mae_percent": float(jaw.mean()),
+                "jaw_hold_mae_percent": float(jaw_hold.mean()),
                 "latency_mean_ms": float(np.mean(latencies)),
                 "latency_p90_ms": float(np.percentile(latencies, 90)),
-                "joint_mae": measured.mean(axis=0).round(4).tolist(),
+                "joint_arm_mae_degrees": arm.mean(axis=0).round(4).tolist(),
             }
         )
     )

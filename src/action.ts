@@ -32,6 +32,6 @@ export function toSo100Controls(action: readonly number[]): number[] {
   const armTargets = action.slice(0, 5).map((degrees, index) =>
     clamp(degrees * Math.PI / 180, ARM_LIMITS[index]),
   );
-  const gripperTarget = clamp(action[5] * Math.PI / 180, GRIPPER_LIMITS);
+  const gripperTarget = clamp(GRIPPER_LIMITS[0] + (action[5] / 100) * (GRIPPER_LIMITS[1] - GRIPPER_LIMITS[0]), GRIPPER_LIMITS);
   return [...armTargets, gripperTarget];
 }
