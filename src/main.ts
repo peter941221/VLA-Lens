@@ -16,7 +16,7 @@ app.innerHTML = `
     <main class="workspace">
       <section class="viewport"><div id="viewport"></div><div class="viewport-label">SCENE / SO-101 TABLETOP</div></section>
       <aside class="panel">
-        <section><h1>Replay fixture</h1><p>Run the deterministic demo policy to move the arm. It is a timing test, not a trained task policy. Drag the red cube to perturb the scene.</p><div class="button-row" style="margin-top:16px"><button class="primary" id="play" title="Pause simulation">Pause</button><button id="step" title="Advance one physics step">Step</button><button id="policy-toggle">Start demo policy</button><button id="policy-preview">Preview future</button><button id="reset">Reset scene</button><button id="record">Export sample</button><button id="load-replay">Load replay</button><input id="replay-file" type="file" accept="application/json" hidden /></div><label class="task-control">Task <input id="task-instruction" value="Move the robot arm through a safe demonstration motion." /></label><p id="policy-status" style="margin-top:10px">policy: off · SmolVLA runtime not installed</p></section>
+        <section><h1>Replay fixture</h1><p>Run a local policy to move the arm. Drag the red cube to perturb the scene.</p><div class="button-row" style="margin-top:16px"><button class="primary" id="play" title="Pause simulation">Pause</button><button id="step" title="Advance one physics step">Step</button><button id="policy-toggle">Start demo policy</button><button id="smolvla-toggle">Start SmolVLA</button><button id="policy-preview">Preview future</button><button id="reset">Reset scene</button><button id="record">Export sample</button><button id="load-replay">Load replay</button><input id="replay-file" type="file" accept="application/json" hidden /></div><label class="task-control">Task <input id="task-instruction" value="Pick up the red cube and place it in the green box." /></label><p id="policy-status" style="margin-top:10px">policy: off · local SmolVLA bridge not checked</p></section>
         <section><h2>Timeline</h2><div class="timeline"><div class="timeline-label"><span id="step-label">step 0</span><span id="time-label">0.000 s</span></div><input id="timeline" type="range" min="0" max="0" value="0" step="1" /></div><div class="readout"><div><dt>physics rate</dt><dd>${1 / PHYSICS_DT} Hz</dd></div><div><dt>control rate</dt><dd>${CONTROL_HZ} Hz</dd></div><div><dt>observations</dt><dd id="observation-label">0</dd></div><div><dt>session</dt><dd id="session-label">1</dd></div></div></section>
         <section><h2>Camera snapshots</h2><div class="camera-grid"><figure><canvas id="front-camera" width="640" height="480"></canvas><figcaption>front / 640 x 480</figcaption></figure><figure><canvas id="wrist-camera" width="640" height="480"></canvas><figcaption>wrist / 640 x 480</figcaption></figure></div><div class="signal-controls"><label><input id="signal-toggle" type="checkbox" checked /> Project calibration signal</label><select id="signal-camera" aria-label="Signal camera"><option value="front">front</option><option value="wrist">wrist</option></select><label><input id="ghost-toggle" type="checkbox" /> Next recorded pose</label><label><input id="policy-ghost-toggle" type="checkbox" checked /> Predicted policy path</label></div><p id="signal-label" style="margin-top:10px">signal: synthetic spatial calibration</p><p id="forecast-label" style="margin-top:6px">forecast: none</p></section>
         <section><h2>Event log</h2><div class="log" id="log"></div></section>
@@ -42,6 +42,7 @@ const policyGhostToggle = document.querySelector<HTMLInputElement>("#policy-ghos
 const policyStatus = document.querySelector<HTMLElement>("#policy-status")!;
 const forecastLabel = document.querySelector<HTMLElement>("#forecast-label")!;
 const taskInstruction = document.querySelector<HTMLInputElement>("#task-instruction")!;
+const smolVlaToggle = document.querySelector<HTMLButtonElement>("#smolvla-toggle")!;
 
 const worker = new Worker(new URL("./physics.worker.ts", import.meta.url), { type: "module" });
 const send = (message: WorkerRequest) => worker.postMessage(message);
@@ -59,6 +60,8 @@ let replayMode = false;
 let replayClock = 0;
 let replayPreviousIndex = -1;
 let isPolicyEnabled = false;
+let isSmolVlaEnabled = false;
+let smolVlaInFlight = false;
 let lastPolicyChunkStart = -1;
 let policyForecast: WorkerSnapshot[] = [];
 let renderer: WebGPURenderer;
@@ -90,6 +93,32 @@ let currentSignalData: THREE.DataTexture | undefined;
 
 function makeDemoActionChunk(snapshot: WorkerSnapshot, firstActionTick: number): number[][] {
   return Array.from({ length: 6 }, (_, index) => computeDeterministicAction(snapshot, firstActionTick + index));
+}
+
+function snapshotToPolicyState(snapshot: WorkerSnapshot): number[] {
+  const degrees = (name: string): number => (snapshot.joints[name] ?? 0) * 180 / Math.PI;
+  const gripperRadians = snapshot.joints.gripper ?? 0;
+  return [degrees("shoulder_pan"), degrees("shoulder_lift"), degrees("elbow_flex"), degrees("wrist_flex"), degrees("wrist_roll"), Math.max(0, Math.min(100, (gripperRadians + 0.17453) / (1.74533 + 0.17453) * 100))];
+}
+
+async function requestSmolVlaChunk(snapshot: WorkerSnapshot, firstActionTick: number): Promise<void> {
+  if (smolVlaInFlight) return;
+  smolVlaInFlight = true;
+  try {
+    const front = document.querySelector<HTMLCanvasElement>("#front-camera")!.toDataURL("image/jpeg", 0.9);
+    const wrist = document.querySelector<HTMLCanvasElement>("#wrist-camera")!.toDataURL("image/jpeg", 0.9);
+    const response = await fetch("http://127.0.0.1:8765/predict", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state: snapshotToPolicyState(snapshot), front, wrist, task: taskInstruction.value, applyTick: firstActionTick }) });
+    const result = await response.json() as { actions?: number[][]; source?: string; latencyMs?: number; error?: string; firstActionTick?: number };
+    if (!response.ok || !result.actions?.length) throw new Error(result.error ?? `bridge returned ${response.status}`);
+    const appliedTick = Number.isInteger(result.firstActionTick) ? result.firstActionTick! : firstActionTick;
+    send({ type: "apply-action", chunk: { firstActionTick: appliedTick, strideTicks: 1, actions: result.actions } });
+    send({ type: "preview-actions", actions: result.actions.slice(0, 12), firstActionTick: appliedTick, stepsPerAction: Math.round(500 / CONTROL_HZ) });
+    policyStatus.textContent = `policy: ${result.source ?? "SmolVLA"} · ${result.latencyMs ?? "?"} ms`; addLog(`SmolVLA action chunk received: ${result.actions.length} actions`);
+  } catch (error) {
+    policyStatus.textContent = `policy: SmolVLA bridge error · ${error instanceof Error ? error.message : String(error)}`;
+    addLog(`SmolVLA bridge: ${error instanceof Error ? error.message : String(error)}`);
+    isSmolVlaEnabled = false; smolVlaToggle.textContent = "Start SmolVLA";
+  } finally { smolVlaInFlight = false; }
 }
 
 function makeGeometry(shape: number, size: number[], meshId: number): THREE.BufferGeometry {
@@ -337,7 +366,8 @@ async function renderCameras(snapshot: WorkerSnapshot): Promise<void> {
       if (!pose) continue;
       const cameraObject = cameraFromSnapshot(snapshot, cameraName);
       const target = cameraTargets.get(cameraName)!;
-      projectedDepthTexture.value = target.depthTexture!;
+      const nonAttachedCamera = cameraName === "front" ? "wrist" : "front";
+      projectedDepthTexture.value = cameraTargets.get(nonAttachedCamera)!.depthTexture!;
       renderer.setRenderTarget(target);
       renderer.render(scene, cameraObject);
       renderer.setRenderTarget(null);
@@ -408,7 +438,10 @@ function frame(now: number): void {
     }
   } else if (isPlaying && !replayMode && document.visibilityState === "visible") {
     send({ type: "step", elapsedSeconds: elapsed });
-    if (isPolicyEnabled && latest) {
+    if (isSmolVlaEnabled && latest) {
+      const controlTick = Math.floor(latest.physicsStep / (500 / CONTROL_HZ));
+      if (controlTick > lastPolicyChunkStart) { lastPolicyChunkStart = controlTick; void requestSmolVlaChunk(latest, controlTick + 1); }
+    } else if (isPolicyEnabled && latest) {
       const controlTick = Math.floor(latest.physicsStep / (500 / CONTROL_HZ));
       const firstActionTick = controlTick + 1;
       if (firstActionTick > lastPolicyChunkStart) {
@@ -470,7 +503,7 @@ document.querySelector<HTMLButtonElement>("#step")!.addEventListener("click", ()
     updateScene(snapshots[selectedSnapshot], true);
   } else send({ type: "advance", steps: 1 });
 });
-document.querySelector<HTMLButtonElement>("#reset")!.addEventListener("click", () => { sessionId += 1; snapshots.length = 0; cameraImageHistory.clear(); selectedSnapshot = 0; latest = undefined; replayMode = false; isPolicyEnabled = false; lastPolicyChunkStart = -1; policyForecast = []; policyStatus.textContent = "policy: off · SmolVLA runtime not installed"; forecastLabel.textContent = "forecast: none"; signalLabel.textContent = "signal: synthetic spatial calibration"; for (const ghost of ghostGeometries.values()) ghost.visible = false; document.querySelector<HTMLButtonElement>("#play")!.textContent = "Pause"; document.querySelector<HTMLButtonElement>("#policy-toggle")!.textContent = "Start demo policy"; send({ type: "reset", sessionId }); addLog(`reset session ${sessionId}`); });
+document.querySelector<HTMLButtonElement>("#reset")!.addEventListener("click", () => { sessionId += 1; snapshots.length = 0; cameraImageHistory.clear(); selectedSnapshot = 0; latest = undefined; replayMode = false; isPolicyEnabled = false; isSmolVlaEnabled = false; lastPolicyChunkStart = -1; policyForecast = []; policyStatus.textContent = "policy: off · local SmolVLA bridge not checked"; forecastLabel.textContent = "forecast: none"; signalLabel.textContent = "signal: synthetic spatial calibration"; for (const ghost of ghostGeometries.values()) ghost.visible = false; document.querySelector<HTMLButtonElement>("#play")!.textContent = "Pause"; document.querySelector<HTMLButtonElement>("#policy-toggle")!.textContent = "Start demo policy"; smolVlaToggle.textContent = "Start SmolVLA"; send({ type: "reset", sessionId }); addLog(`reset session ${sessionId}`); });
 document.querySelector<HTMLButtonElement>("#policy-toggle")!.addEventListener("click", (event) => {
   if (replayMode) { addLog("reset the live scene before starting policy control"); return; }
   isPolicyEnabled = !isPolicyEnabled;
@@ -488,6 +521,12 @@ document.querySelector<HTMLButtonElement>("#policy-toggle")!.addEventListener("c
       send({ type: "preview-actions", actions, firstActionTick, stepsPerAction: Math.round(500 / CONTROL_HZ) });
     }
   }
+});
+smolVlaToggle.addEventListener("click", async () => {
+  if (replayMode) { addLog("reset the live scene before starting SmolVLA"); return; }
+  if (isSmolVlaEnabled) { isSmolVlaEnabled = false; smolVlaToggle.textContent = "Start SmolVLA"; policyStatus.textContent = "policy: off · SmolVLA stopped"; addLog("SmolVLA stopped"); return; }
+  try { const health = await fetch("http://127.0.0.1:8765/health"); if (!health.ok) throw new Error(`bridge returned ${health.status}`); } catch (error) { policyStatus.textContent = "policy: SmolVLA bridge unavailable"; addLog(`SmolVLA health check: ${error instanceof Error ? error.message : String(error)}`); return; }
+  isPolicyEnabled = false; isSmolVlaEnabled = true; lastPolicyChunkStart = -1; smolVlaToggle.textContent = "Stop SmolVLA"; document.querySelector<HTMLButtonElement>("#policy-toggle")!.textContent = "Start demo policy"; policyStatus.textContent = "policy: SmolVLA bridge connected · waiting for action"; addLog(`SmolVLA started: ${taskInstruction.value}`);
 });
 document.querySelector<HTMLButtonElement>("#policy-preview")!.addEventListener("click", () => {
   if (!latest) return;
