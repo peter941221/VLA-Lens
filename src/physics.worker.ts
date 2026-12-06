@@ -35,7 +35,7 @@ function assertReferences(): void {
   const required = [
     ...["red_cube", "green_cube", "blue_cube", "yellow_cube"].map((name) => [mujoco.mjtObj.mjOBJ_BODY.value, name] as const),
     ...jointNames.map((name) => [mujoco.mjtObj.mjOBJ_JOINT.value, name] as const),
-    [mujoco.mjtObj.mjOBJ_CAMERA.value, "front"], [mujoco.mjtObj.mjOBJ_CAMERA.value, "wrist_cam"],
+    [mujoco.mjtObj.mjOBJ_CAMERA.value, "top"], [mujoco.mjtObj.mjOBJ_CAMERA.value, "wrist_cam"],
   ];
   for (const [kind, name] of required) if (mujoco.mj_name2id(model, kind, name) < 0) throw new Error(`Fixture model is missing required element: ${name}`);
 }
@@ -47,7 +47,9 @@ function snapshot(sourceData: any = data, snapshotStep = physicsStep): WorkerSna
     bodies[name] = { position: tuple(body.xpos), quaternion: tuple(body.xquat) };
   }
   const cameras: Record<string, any> = {};
-  for (const name of ["front", "wrist_cam"]) {
+  // The dataset's camera1 is a top-down view. Keep the browser protocol key
+  // `front`, but source it from the scene's top camera to preserve semantics.
+  for (const name of ["top", "wrist_cam"]) {
     const camera = data.cam(name);
     const cameraKey = name === "wrist_cam" ? "wrist" : "front";
     cameras[cameraKey] = {
