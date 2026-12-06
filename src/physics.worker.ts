@@ -9,7 +9,6 @@ let physicsStep = 0;
 let model: any;
 let data: any;
 let mujoco: any;
-let dragTarget: [number, number, number] | null = null;
 let lastPolicyValues = [0, -90, 90, 90, -90, 0];
 let lastAction = toSo100Controls(lastPolicyValues);
 let timeBudget = 0;
@@ -160,7 +159,6 @@ function reset(nextSession: number): void {
   sessionId = nextSession;
   physicsStep = 0;
   timeBudget = 0;
-  dragTarget = null;
   pendingChunk = null;
   lastAppliedChunkIndex = -1;
   lastPolicyValues = [0, -90, 90, 90, -90, 0];
@@ -178,7 +176,6 @@ function reset(nextSession: number): void {
 
 function advance(steps: number): void {
   const boundedSteps = Math.max(0, Math.min(25, steps));
-  const cube = data.body("red_cube");
   for (let index = 0; index < boundedSteps; index += 1) {
     const currentTick = Math.floor(physicsStep * PHYSICS_DT * CONTROL_HZ + 1e-10);
     const upcomingTick = Math.floor((physicsStep + 1) * PHYSICS_DT * CONTROL_HZ + 1e-10);
@@ -191,14 +188,6 @@ function advance(steps: number): void {
         data.ctrl.set(lastAction);
         send({ type: "control-applied", requestedTick: pendingChunk.firstActionTick, appliedTick: upcomingTick, actionIndex: selection.index });
       }
-    }
-    data.xfrc_applied.fill(0);
-    if (dragTarget) {
-      const force = data.xfrc_applied;
-      const offset = cube.id * 6;
-      force[offset] = (dragTarget[0] - cube.xpos[0]) * 30 - cube.cvel[3] * 2;
-      force[offset + 1] = (dragTarget[1] - cube.xpos[1]) * 30 - cube.cvel[4] * 2;
-      force[offset + 2] = (dragTarget[2] - cube.xpos[2]) * 30 - cube.cvel[5] * 2;
     }
     mujoco.mj_step(model, data);
     physicsStep += 1;
@@ -230,7 +219,6 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     else if (request.type === "reset") pendingSessionId = request.sessionId;
     else if (request.type === "step" && model) step(request.elapsedSeconds);
     else if (request.type === "advance" && model) advance(request.steps);
-    else if (request.type === "drag") dragTarget = request.target;
     else if (request.type === "apply-action" && model) {
       const chunk = request.chunk;
       if (!Number.isInteger(chunk.firstActionTick) || !Number.isInteger(chunk.strideTicks) || chunk.firstActionTick < 0 || chunk.strideTicks < 1 || chunk.actions.length === 0 || chunk.actions.some((action) => action.length !== 6 || action.some((value) => !Number.isFinite(value)))) throw new Error("Invalid action chunk");

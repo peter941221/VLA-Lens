@@ -8,7 +8,6 @@ export type WorkerRequest =
   | { type: "reset"; sessionId: number }
   | { type: "step"; elapsedSeconds: number }
   | { type: "advance"; steps: number }
-  | { type: "drag"; target: [number, number, number] | null }
   | { type: "apply-action"; chunk: PolicyActionChunk }
   | { type: "preview-actions"; actions: number[][]; firstActionTick: number; stepsPerAction: number };
 

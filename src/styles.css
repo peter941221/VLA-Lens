@@ -21,8 +21,7 @@ button { cursor: pointer; }
 .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-width: 0; min-height: 0; }
 .viewport { position: relative; min-width: 0; min-height: 0; background: #0c0e10; border-right: 1px solid #2a2f33; }
 #viewport { position: absolute; inset: 0; }
-#viewport canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
-#viewport.dragging canvas { cursor: grabbing; }
+#viewport canvas { display: block; width: 100%; height: 100%; cursor: default; }
 .viewport-label { position: absolute; left: 18px; top: 16px; z-index: 2; color: #bac3c8; font: 12px "Space Mono", monospace; pointer-events: none; }
 .panel { background: #171a1d; min-height: 0; overflow: auto; }
 .panel section { padding: 20px; border-bottom: 1px solid #2a2f33; }

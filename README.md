@@ -1,6 +1,6 @@
 # VLA-Lens
 
-VLA-Lens is a browser workbench for inspecting vision-language-action policies in robot simulation. The live fixture uses the SO-100 arm from MuJoCo Menagerie, a MuJoCo WebAssembly worker, a Three.js viewport, two camera snapshots, pointer perturbation, and JSON episode export.
+VLA-Lens is a browser workbench for inspecting vision-language-action policies in robot simulation. The live fixture uses the SO-100 arm from MuJoCo Menagerie, a MuJoCo WebAssembly worker, a Three.js viewport, two camera snapshots, action-chunk timing tests, and JSON episode export.
 
 ## Run
 
@@ -17,7 +17,7 @@ The SO-100 model and meshes are from `google-deepmind/mujoco_menagerie/trs_so_ar
 
 Use `Load replay` in the workbench to open a JSON package exported by `Export sample`. The replay loader checks schema version, increasing physics steps, both camera records, and pose arrays before replacing the live timeline.
 
-`Play` advances the 2 ms MuJoCo physics clock. To perturb the fixture, press and drag the red cube in the main viewport, then release it. `Step` advances one physics step, `Reset scene` restores the initial pose, and the timeline controls recorded observations after a replay package is loaded. The front and wrist camera views use a 640 x 480 image; the wrist camera is attached to the SO-100 gripper.
+`Play` advances the 2 ms MuJoCo physics clock. `Start timing test` applies synthetic six-joint action chunks to validate the control and visualization path; it does not consume the task text or perform pick-and-place. `Step` advances one physics step, `Reset scene` restores the initial pose, and the timeline controls recorded observations after a replay package is loaded. The front and wrist camera views use a 640 x 480 image; the wrist camera is attached to the SO-100 gripper. Task manipulation requires a fine-tuned SO-100 SmolVLA checkpoint and camera images that pass readback validation.
 
 The local technical design and development plan is kept outside the public source tree; the public implementation exposes the validated replay contract through `src/replay.ts` and the Phase 002 tests.
 

@@ -17,9 +17,9 @@ app.innerHTML = `
     <main class="workspace">
       <section class="viewport"><div id="viewport"></div><div class="viewport-label">SCENE / SO-100 TABLETOP</div></section>
       <aside class="panel">
-        <section><h1>Replay fixture</h1><p>Run a local policy to move the arm. Drag the red cube to perturb the scene.</p><div class="button-row" style="margin-top:16px"><button class="primary" id="play" title="Pause simulation">Pause</button><button id="step" title="Advance one physics step">Step</button><button id="policy-toggle">Start demo policy</button><button id="smolvla-toggle">Start SmolVLA</button><button id="policy-preview">Preview future</button><button id="reset">Reset scene</button><button id="record">Export sample</button><button id="load-replay">Load replay</button><input id="replay-file" type="file" accept="application/json" hidden /></div><label class="task-control">Task <input id="task-instruction" value="Pick up the red cube and place it in the green box." /></label><p id="policy-status" style="margin-top:10px">policy: off · local SmolVLA bridge not checked</p></section>
+        <section><h1>Replay fixture</h1><p>The timing test moves the SO-100 through synthetic action chunks. It does not solve the pick-and-place task. Task motion requires a fine-tuned SO-100 SmolVLA checkpoint.</p><div class="button-row" style="margin-top:16px"><button class="primary" id="play" title="Pause simulation">Pause</button><button id="step" title="Advance one physics step">Step</button><button id="policy-toggle">Start timing test</button><button id="smolvla-toggle">Start SmolVLA</button><button id="policy-preview">Preview future</button><button id="reset">Reset scene</button><button id="record">Export sample</button><button id="load-replay">Load replay</button><input id="replay-file" type="file" accept="application/json" hidden /></div><label class="task-control">Task <input id="task-instruction" value="Pick up the red cube and place it in the green box." /></label><p id="policy-status" style="margin-top:10px">policy: off · task checkpoint not loaded</p></section>
         <section><h2>Timeline</h2><div class="timeline"><div class="timeline-label"><span id="step-label">step 0</span><span id="time-label">0.000 s</span></div><input id="timeline" type="range" min="0" max="0" value="0" step="1" /></div><div class="readout"><div><dt>physics rate</dt><dd>${1 / PHYSICS_DT} Hz</dd></div><div><dt>control rate</dt><dd>${CONTROL_HZ} Hz</dd></div><div><dt>observations</dt><dd id="observation-label">0</dd></div><div><dt>session</dt><dd id="session-label">1</dd></div></div></section>
-        <section><h2>Camera snapshots</h2><div class="camera-grid"><figure><canvas id="front-camera" width="640" height="480"></canvas><figcaption>front / 640 x 480</figcaption></figure><figure><canvas id="wrist-camera" width="640" height="480"></canvas><figcaption>wrist / 640 x 480</figcaption></figure></div><div class="signal-controls"><label><input id="signal-toggle" type="checkbox" checked /> Project calibration signal</label><select id="signal-camera" aria-label="Signal camera"><option value="front">front</option><option value="wrist">wrist</option></select><label><input id="ghost-toggle" type="checkbox" /> Next recorded pose</label><label><input id="policy-ghost-toggle" type="checkbox" checked /> Predicted policy path</label></div><p id="signal-label" style="margin-top:10px">signal: synthetic spatial calibration</p><p id="forecast-label" style="margin-top:6px">forecast: none</p></section>
+        <section><h2>Camera snapshots</h2><div class="camera-grid"><figure><canvas id="front-camera" width="640" height="480"></canvas><figcaption>front / 640 x 480</figcaption></figure><figure><canvas id="wrist-camera" width="640" height="480"></canvas><figcaption>wrist / 640 x 480</figcaption></figure></div><div class="signal-controls"><label><input id="signal-toggle" type="checkbox" checked /> Project calibration signal</label><select id="signal-camera" aria-label="Signal camera"><option value="front">front</option><option value="wrist">wrist</option></select><label><input id="ghost-toggle" type="checkbox" /> Next recorded pose</label><label><input id="policy-ghost-toggle" type="checkbox" /> Predicted timing path</label></div><p id="signal-label" style="margin-top:10px">signal: synthetic spatial calibration</p><p id="forecast-label" style="margin-top:6px">forecast: none</p></section>
         <section><h2>Event log</h2><div class="log" id="log"></div></section>
       </aside>
     </main>
@@ -52,7 +52,6 @@ const snapshots: WorkerSnapshot[] = [];
 let latest: WorkerSnapshot | undefined;
 let sessionId = 1;
 let lastFrame = performance.now();
-let dragActive = false;
 let selectedSnapshot = 0;
 let cameraCaptureChain = Promise.resolve();
 let lastAutomaticCameraCapture = 0;
@@ -71,7 +70,6 @@ scene.background = new THREE.Color("#0c0e10");
 const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 20);
 camera.position.set(1.05, 0.95, 0.88);
 camera.lookAt(0.02, 0.12, 0.12);
-const objects = new Map<string, THREE.Object3D>();
 const geometryObjects = new Map<number, THREE.Mesh>();
 const meshGeometries = new Map<number, THREE.BufferGeometry>();
 const ghostGeometries = new Map<number, THREE.Mesh>();
@@ -146,7 +144,6 @@ function updateGeometries(snapshot: WorkerSnapshot): void {
       const mesh = new THREE.Mesh(makeGeometry(pose.type, pose.size, pose.meshId), material);
       mesh.name = `geom-${pose.id}`;
       scene.add(mesh);
-      if (pose.bodyName === "red_cube" && !objects.has("red_cube")) objects.set("red_cube", mesh);
       geometryObjects.set(pose.id, mesh);
     }
     const object = geometryObjects.get(pose.id)!;
@@ -520,8 +517,8 @@ document.querySelector<HTMLButtonElement>("#policy-toggle")!.addEventListener("c
   lastPolicyChunkStart = -1;
   const button = event.currentTarget as HTMLButtonElement;
   button.textContent = isPolicyEnabled ? "Stop demo policy" : "Start demo policy";
-  policyStatus.textContent = isPolicyEnabled ? "policy: deterministic stub · instruction is not consumed" : "policy: off · SmolVLA runtime not installed";
-  addLog(isPolicyEnabled ? `demo policy started; task input reserved for SmolVLA: ${taskInstruction.value}` : "demo policy stopped");
+  policyStatus.textContent = isPolicyEnabled ? "policy: timing test · task instruction is not consumed" : "policy: off · task checkpoint not loaded";
+  addLog(isPolicyEnabled ? "timing test started; no task manipulation is claimed" : "timing test stopped");
   if (isPolicyEnabled) {
     isPlaying = true;
     document.querySelector<HTMLButtonElement>("#play")!.textContent = "Pause";
@@ -543,7 +540,7 @@ smolVlaToggle.addEventListener("click", async () => {
       policyStatus.textContent = `policy: ${details.model ?? "checkpoint"} is diagnostic-only; use Start demo policy for simulation motion`;
       smolVlaToggle.textContent = "SmolVLA needs task fine-tuning";
       smolVlaToggle.title = "The base checkpoint is not trained for this SO-100 task. Use a task-finetuned checkpoint to enable control.";
-      addLog("SmolVLA control blocked: this checkpoint is not task-finetuned; demo policy remains available");
+      addLog("SmolVLA control blocked: this checkpoint is not task-finetuned; timing test remains available");
       return;
     }
   } catch (error) {
@@ -607,41 +604,5 @@ signalToggle.addEventListener("change", () => { if (latest) setProjectiveSignal(
 signalCamera.addEventListener("change", () => { if (latest) { setProjectiveSignal(latest, signalCamera.value as "front" | "wrist"); void drawCameras(latest); } });
 ghostToggle.addEventListener("change", () => { if (latest) updateGhost(latest); });
 policyGhostToggle.addEventListener("change", updatePolicyGhosts);
-
-const raycaster = new THREE.Raycaster();
-const pointer = new THREE.Vector2();
-const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.035);
-function updatePointerRay(event: PointerEvent): void {
-  const bounds = viewport.getBoundingClientRect();
-  pointer.set((event.clientX - bounds.left) / bounds.width * 2 - 1, -((event.clientY - bounds.top) / bounds.height) * 2 + 1);
-  raycaster.setFromCamera(pointer, camera);
-}
-viewport.addEventListener("pointerdown", (event) => {
-  updatePointerRay(event);
-  const target = objects.get("red_cube");
-  const hit = target ? raycaster.intersectObject(target, true)[0] : undefined;
-  if (!hit) {
-    addLog(target ? "drag ignored: press directly on red_cube" : "drag unavailable: red_cube mesh is not ready");
-    return;
-  }
-  dragActive = true;
-  viewport.classList.add("dragging");
-  viewport.setPointerCapture(event.pointerId);
-  addLog("drag started: red_cube");
-});
-viewport.addEventListener("pointermove", (event) => {
-  if (!dragActive) return;
-  updatePointerRay(event);
-  const point = raycaster.ray.intersectPlane(dragPlane, new THREE.Vector3());
-  if (point) send({ type: "drag", target: [point.x, -point.z, point.y] });
-});
-viewport.addEventListener("pointerup", (event) => {
-  if (!dragActive) return;
-  dragActive = false;
-  viewport.classList.remove("dragging");
-  viewport.releasePointerCapture(event.pointerId);
-  send({ type: "drag", target: null });
-  addLog("drag released");
-});
 
 void start().then(() => requestAnimationFrame(frame)).catch((error: unknown) => { statusElement.textContent = "renderer error"; addLog(error instanceof Error ? error.message : String(error)); });
