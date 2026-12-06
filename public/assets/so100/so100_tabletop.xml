@@ -1,12 +1,12 @@
 <!--
-  SO-101 tabletop scene: four 3 cm cubes and an open box on a table, in a simple room.
+  SO-100 tabletop scene: four 3 cm cubes and an open box on a table, in a simple room.
 
-  The SO-101 arm (MuJoCo Menagerie robotstudio_so101) is attached at the `so101_mount` site.
+  The SO-100 arm (MuJoCo Menagerie trs_so_arm100) is attached at the `so100_mount` site.
   This file has no <option>, so the arm's Menagerie physics options apply; add one to override them.
   Cameras are referenced by name from the server config (`cameras`); the arm adds `wrist_cam`.
   Reset randomization (object poses, camera jitter, joint noise) is declared in the server config.
 -->
-<mujoco model="so101_tabletop">
+<mujoco model="so100_tabletop">
   <!-- The extent of the workspace, not the room: MuJoCo scales the near clipping plane and the shadow
        map with it, and the wrist camera sees the gripper from a few centimeters. -->
   <statistic center="0.2 0 0.1" extent="0.6"/>
@@ -64,21 +64,21 @@
     <geom class="decor" size="1.0 0.02 1.0" pos="0 1.5 0.25" material="wall"/>
     <geom class="decor" size="1.0 0.02 1.0" pos="0 -1.5 0.25" material="wall"/>
 
-    <site name="so101_mount" pos="0 0 0"/>
+    <site name="so100_mount" pos="0 0 0"/>
 
-    <body name="red_cube" pos="0.23 0 0.015">
+    <body name="red_cube" pos="0.20 -0.12 0.015">
       <freejoint/>
       <geom class="cube" material="red_wood"/>
     </body>
-    <body name="green_cube" pos="0.23 0 0.015">
+    <body name="green_cube" pos="0.29 -0.12 0.015">
       <freejoint/>
       <geom class="cube" material="green_wood"/>
     </body>
-    <body name="blue_cube" pos="0.23 0 0.015">
+    <body name="blue_cube" pos="0.20 0.04 0.015">
       <freejoint/>
       <geom class="cube" material="blue_wood"/>
     </body>
-    <body name="yellow_cube" pos="0.23 0 0.015">
+    <body name="yellow_cube" pos="0.29 0.04 0.015">
       <freejoint/>
       <geom class="cube" material="yellow_wood"/>
     </body>

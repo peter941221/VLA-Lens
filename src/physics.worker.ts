@@ -1,5 +1,5 @@
 import loadMujoco from "@mujoco/mujoco";
-import { toSo101Controls } from "./action";
+import { toSo100Controls } from "./action";
 import { transformMeshVertices } from "./mesh";
 import { selectChunkAction } from "./policy";
 import { CONTROL_HZ, PHYSICS_DT, type PolicyActionChunk, type WorkerMessage, type WorkerRequest, type WorkerSnapshot } from "./protocol";
@@ -10,8 +10,8 @@ let model: any;
 let data: any;
 let mujoco: any;
 let dragTarget: [number, number, number] | null = null;
-let lastAction = toSo101Controls([0, -60, 60, 35, 0, 30]);
-let lastPolicyValues = [0, -60, 60, 35, 0, 30];
+let lastPolicyValues = [0, -90, 90, 90, -90, 0];
+let lastAction = toSo100Controls(lastPolicyValues);
 let timeBudget = 0;
 let pendingSessionId: number | null = null;
 let pendingChunk: PolicyActionChunk | null = null;
@@ -19,20 +19,15 @@ let lastAppliedChunkIndex = -1;
 self.addEventListener("error", (event) => {
   send({ type: "error", message: `Worker runtime error: ${event.message}` });
 });
-const bodyNames = ["red_cube", "green_cube", "blue_cube", "yellow_cube", "box", "base", "shoulder", "upper_arm", "lower_arm", "wrist", "gripper"];
-const jointNames = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"];
+const bodyNames = ["red_cube", "green_cube", "blue_cube", "yellow_cube", "box", "Base", "Rotation_Pitch", "Upper_Arm", "Lower_Arm", "Wrist_Pitch_Roll", "Fixed_Jaw", "Moving_Jaw"];
+const jointNames = ["Rotation", "Pitch", "Elbow", "Wrist_Pitch", "Wrist_Roll", "Jaw"];
 const fixtureAssetFiles = [
-  "assembled_scene.xml", "textures/wood.png",
-  "robotstudio_so101/assets/base_motor_holder_so101_v1.stl", "robotstudio_so101/assets/base_so101_v2.stl",
-  "robotstudio_so101/assets/motor_holder_so101_base_v1.stl", "robotstudio_so101/assets/motor_holder_so101_wrist_v1.stl",
-  "robotstudio_so101/assets/moving_jaw_so101_gripper_part0_v1.stl", "robotstudio_so101/assets/moving_jaw_so101_gripper_part1_v1.stl",
-  "robotstudio_so101/assets/moving_jaw_so101_gripper_v1.stl", "robotstudio_so101/assets/moving_jaw_so101_v1.stl",
-  "robotstudio_so101/assets/rotation_pitch_so101_v1.stl", "robotstudio_so101/assets/sts3215_03a_no_horn_v1.stl",
-  "robotstudio_so101/assets/sts3215_03a_v1.stl", "robotstudio_so101/assets/under_arm_so101_v1.stl",
-  "robotstudio_so101/assets/upper_arm_so101_v1.stl", "robotstudio_so101/assets/waveshare_mounting_plate_so101_v2.stl",
-  "robotstudio_so101/assets/wrist_roll_follower_so101_camera_mount.stl", "robotstudio_so101/assets/wrist_roll_follower_so101_gripper_part0_v1.stl",
-  "robotstudio_so101/assets/wrist_roll_follower_so101_gripper_v1.stl", "robotstudio_so101/assets/wrist_roll_follower_so101_v1.stl",
-  "robotstudio_so101/assets/wrist_roll_pitch_so101_v2.stl",
+  "assembled_scene.xml", "textures/wood.png", "so_arm100.xml",
+  "assets/Base.stl", "assets/Base_Motor.stl", "assets/Fixed_Jaw.stl", "assets/Fixed_Jaw_Collision_1.stl",
+  "assets/Fixed_Jaw_Collision_2.stl", "assets/Fixed_Jaw_Motor.stl", "assets/Lower_Arm.stl", "assets/Lower_Arm_Motor.stl",
+  "assets/Moving_Jaw.stl", "assets/Moving_Jaw_Collision_1.stl", "assets/Moving_Jaw_Collision_2.stl", "assets/Moving_Jaw_Collision_3.stl",
+  "assets/Rotation_Pitch.stl", "assets/Rotation_Pitch_Motor.stl", "assets/Upper_Arm.stl", "assets/Upper_Arm_Motor.stl",
+  "assets/Wrist_Pitch_Roll.stl", "assets/Wrist_Pitch_Roll_Motor.stl",
 ];
 
 function tuple(source: ArrayLike<number>): number[] { return Array.from(source); }
@@ -104,7 +99,7 @@ function previewActions(actions: number[][], stepsPerAction: number, firstAction
     const predictions: WorkerSnapshot[] = [];
     let predictedStep = physicsStep;
     for (let actionIndex = 0; actionIndex < actions.length; actionIndex += 1) {
-      previewData.ctrl.set(toSo101Controls(actions[actionIndex]));
+      previewData.ctrl.set(toSo100Controls(actions[actionIndex]));
       for (let index = 0; index < Math.max(1, Math.min(34, stepsPerAction)); index += 1) {
         mujoco.mj_step(model, previewData);
         predictedStep += 1;
@@ -123,7 +118,7 @@ async function initialize(assetBaseUrl: string): Promise<void> {
   const assetBase = new URL(assetBaseUrl);
   const wasmUrl = new URL("assets/wasm/mujoco.wasm", assetBase).href;
   mujoco = await loadMujoco({ locateFile: (path: string) => path.endsWith(".wasm") ? wasmUrl : path });
-  const assetRoot = new URL("assets/so101/", assetBase);
+  const assetRoot = new URL("assets/so100/", assetBase);
   const vfs = new mujoco.MjVFS();
   let xml = "";
   try {
@@ -136,7 +131,7 @@ async function initialize(assetBaseUrl: string): Promise<void> {
     }
     model = mujoco.MjModel.from_xml_string(xml, vfs);
   } finally { vfs.delete(); }
-  if (!xml) throw new Error("The assembled SO-101 MJCF asset is empty");
+  if (!xml) throw new Error("The assembled SO-100 MJCF asset is empty");
   data = new mujoco.MjData(model);
   assertReferences();
   mujoco.mj_forward(model, data);
@@ -156,7 +151,7 @@ async function initialize(assetBaseUrl: string): Promise<void> {
       indices: Uint32Array.from(model.mesh_face.subarray(faceStart, faceEnd)),
     };
   });
-  send({ type: "ready", sessionId, model: "SO-101 tabletop / MuJoCo WASM", meshes });
+  send({ type: "ready", sessionId, model: "SO-100 tabletop / MuJoCo WASM", meshes });
   if (pendingSessionId !== null) reset(pendingSessionId);
   else send(snapshot());
 }
@@ -168,8 +163,8 @@ function reset(nextSession: number): void {
   dragTarget = null;
   pendingChunk = null;
   lastAppliedChunkIndex = -1;
-  lastAction = toSo101Controls([0, -60, 60, 35, 0, 30]);
-  lastPolicyValues = [0, -60, 60, 35, 0, 30];
+  lastPolicyValues = [0, -90, 90, 90, -90, 0];
+  lastAction = toSo100Controls(lastPolicyValues);
   mujoco.mj_resetData(model, data);
   for (let index = 0; index < jointNames.length; index += 1) {
     const joint = model.jnt(jointNames[index]);
@@ -191,7 +186,7 @@ function advance(steps: number): void {
       const selection = selectChunkAction(pendingChunk, upcomingTick, lastPolicyValues);
       if (selection.kind === "apply" && selection.index !== lastAppliedChunkIndex) {
         lastPolicyValues = selection.action;
-        lastAction = toSo101Controls(selection.action);
+        lastAction = toSo100Controls(selection.action);
         lastAppliedChunkIndex = selection.index;
         data.ctrl.set(lastAction);
         send({ type: "control-applied", requestedTick: pendingChunk.firstActionTick, appliedTick: upcomingTick, actionIndex: selection.index });

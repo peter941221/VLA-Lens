@@ -12,9 +12,9 @@ if (!app) throw new Error("Application root is missing");
 
 app.innerHTML = `
   <div class="shell">
-    <header class="topbar"><div class="brand"><strong>VLA-LENS</strong><span>SO-101 replay workbench</span></div><div class="status"><i></i><span id="engine-status">loading physics worker</span></div></header>
+    <header class="topbar"><div class="brand"><strong>VLA-LENS</strong><span>SO-100 replay workbench</span></div><div class="status"><i></i><span id="engine-status">loading physics worker</span></div></header>
     <main class="workspace">
-      <section class="viewport"><div id="viewport"></div><div class="viewport-label">SCENE / SO-101 TABLETOP</div></section>
+      <section class="viewport"><div id="viewport"></div><div class="viewport-label">SCENE / SO-100 TABLETOP</div></section>
       <aside class="panel">
         <section><h1>Replay fixture</h1><p>Run a local policy to move the arm. Drag the red cube to perturb the scene.</p><div class="button-row" style="margin-top:16px"><button class="primary" id="play" title="Pause simulation">Pause</button><button id="step" title="Advance one physics step">Step</button><button id="policy-toggle">Start demo policy</button><button id="smolvla-toggle">Start SmolVLA</button><button id="policy-preview">Preview future</button><button id="reset">Reset scene</button><button id="record">Export sample</button><button id="load-replay">Load replay</button><input id="replay-file" type="file" accept="application/json" hidden /></div><label class="task-control">Task <input id="task-instruction" value="Pick up the red cube and place it in the green box." /></label><p id="policy-status" style="margin-top:10px">policy: off · local SmolVLA bridge not checked</p></section>
         <section><h2>Timeline</h2><div class="timeline"><div class="timeline-label"><span id="step-label">step 0</span><span id="time-label">0.000 s</span></div><input id="timeline" type="range" min="0" max="0" value="0" step="1" /></div><div class="readout"><div><dt>physics rate</dt><dd>${1 / PHYSICS_DT} Hz</dd></div><div><dt>control rate</dt><dd>${CONTROL_HZ} Hz</dd></div><div><dt>observations</dt><dd id="observation-label">0</dd></div><div><dt>session</dt><dd id="session-label">1</dd></div></div></section>
@@ -76,7 +76,7 @@ const meshGeometries = new Map<number, THREE.BufferGeometry>();
 const ghostGeometries = new Map<number, THREE.Mesh>();
 const policyGhostGeometries = new Map<string, THREE.Mesh>();
 const cameraImageHistory = new Map<string, { front: string; wrist: string }>();
-const robotBodyNames = new Set(["base", "shoulder", "upper_arm", "lower_arm", "wrist", "gripper", "camera_mount", "moving_jaw_so101_v1"]);
+const robotBodyNames = new Set(["Base", "Rotation_Pitch", "Upper_Arm", "Lower_Arm", "Wrist_Pitch_Roll", "Fixed_Jaw", "Moving_Jaw"]);
 const AXIS_CONVERSION = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
 const cameraTargets = new Map<"front" | "wrist", THREE.WebGLRenderTarget>();
 const projectViewProjection = uniform(new THREE.Matrix4());
@@ -97,8 +97,7 @@ function makeDemoActionChunk(snapshot: WorkerSnapshot, firstActionTick: number):
 
 function snapshotToPolicyState(snapshot: WorkerSnapshot): number[] {
   const degrees = (name: string): number => (snapshot.joints[name] ?? 0) * 180 / Math.PI;
-  const gripperRadians = snapshot.joints.gripper ?? 0;
-  return [degrees("shoulder_pan"), degrees("shoulder_lift"), degrees("elbow_flex"), degrees("wrist_flex"), degrees("wrist_roll"), Math.max(0, Math.min(100, (gripperRadians + 0.17453) / (1.74533 + 0.17453) * 100))];
+  return [degrees("Rotation"), degrees("Pitch"), degrees("Elbow"), degrees("Wrist_Pitch"), degrees("Wrist_Roll"), degrees("Jaw")];
 }
 
 async function requestSmolVlaChunk(snapshot: WorkerSnapshot, firstActionTick: number): Promise<void> {
@@ -542,9 +541,9 @@ document.querySelector<HTMLButtonElement>("#record")!.addEventListener("click", 
   const episode = {
     schemaVersion: 1,
     episodeId: `fixture-${captured.sessionId}-${captured.physicsStep}`,
-    source: { model: "lerobot/so101-tabletop-mujoco", engine: "MuJoCo WASM 4.1.0", physicsTimestepSeconds: PHYSICS_DT },
+    source: { model: "google-deepmind/mujoco_menagerie/trs_so_arm100", engine: "MuJoCo WASM 4.1.0", physicsTimestepSeconds: PHYSICS_DT },
     coordinateConvention: "mujoco-z-up / three-y-up",
-    actionConvention: { order: ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"], armUnits: "radians in fixture qpos", gripperUnits: "radians in fixture qpos" },
+    actionConvention: { order: ["Rotation", "Pitch", "Elbow", "Wrist_Pitch", "Wrist_Roll", "Jaw"], armUnits: "radians in fixture qpos", gripperUnits: "radians in fixture qpos" },
     observations: snapshots.map((snapshot) => ({ obsId: `${snapshot.sessionId}-${snapshot.physicsStep}`, sessionId: snapshot.sessionId, physicsStep: snapshot.physicsStep, simTime: snapshot.simTime, qpos: snapshot.qpos, bodies: snapshot.bodies, geomPoses: snapshot.geomPoses, cameras: snapshot.cameras, images: cameraImageHistory.get(`${snapshot.sessionId}-${snapshot.physicsStep}`) ?? (snapshot as ReplayObservation).images })),
   };
   const blob = new Blob([JSON.stringify(episode)], { type: "application/json" });

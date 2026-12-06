@@ -6,9 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "validate:so100": "node scripts/validate_so100_scene.mjs",
     "preview": "vite preview",
     "check": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/*.test.ts"
+    "test": "node --experimental-strip-types --test tests/*.test.ts && npm run validate:so100"
   },
   "dependencies": {
     "@mujoco/mujoco": "4.1.0",

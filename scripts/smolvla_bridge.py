@@ -1,8 +1,8 @@
 """Local SmolVLA inference bridge for VLA-Lens.
 
 The bridge intentionally binds to loopback only. It accepts one observation
-JSON object and returns a postprocessed action chunk in the SO-100/SO-101
-six-joint order. Install and run it inside the WSL2 environment that contains
+JSON object and returns a postprocessed action chunk in the SO-100 six-joint
+order. Install and run it inside the WSL2 environment that contains
 LeRobot and the SmolVLA dependencies.
 """
 
@@ -69,7 +69,7 @@ def predict(payload: dict[str, Any]) -> dict[str, Any]:
     raw = {name: float(value) for name, value in zip(JOINT_NAMES, state)}
     raw["camera1"] = decode_image(payload["front"])
     raw["camera2"] = decode_image(payload["wrist"])
-    frame = build_inference_frame(raw, DEVICE, DATASET_FEATURES, task=str(payload.get("task", "")), robot_type="so101_follower")
+    frame = build_inference_frame(raw, DEVICE, DATASET_FEATURES, task=str(payload.get("task", "")), robot_type="so100_follower")
     batch = PREPROCESS(frame)
     started = time.perf_counter()
     with INFERENCE_LOCK, torch.inference_mode():
