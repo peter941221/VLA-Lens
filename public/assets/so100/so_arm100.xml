@@ -30,7 +30,8 @@
   <default>
     <default class="so_arm100">
       <joint frictionloss="0.1" armature="0.1"/>
-      <position kp="50" dampratio="1" forcerange="-3.5 3.5"/>
+      <!-- Calibrated for the 2 ms physics / 30 Hz action boundary. -->
+      <position kp="5000" dampratio="1" forcerange="-10000 10000"/>
       <default class="Rotation">
         <joint axis="0 1 0" range="-1.92 1.92"/>
       </default>

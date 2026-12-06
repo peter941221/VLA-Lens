@@ -54,7 +54,7 @@
     </default>
     <default class="so_arm100">
       <joint frictionloss="0.1" armature="0.1" />
-      <position kp="50" dampratio="1" forcerange="-3.5 3.5" />
+      <position kp="5000" dampratio="1" forcerange="-10000 10000" />
       <default class="Rotation">
         <joint axis="0 1 0" range="-1.92 1.92" />
       </default>
@@ -125,7 +125,7 @@
     </body>
     <camera name="front" pos="0.5 0 0.2" xyaxes="0 1 0 -0.493 0 0.87" fovy="60" />
     <camera name="top" pos="0.2 0 0.48" xyaxes="0 -1 0 1 0 0" fovy="60" />
-    <body name="Base" childclass="so_arm100" pos="0 0 0" quat="0.70710678 0 0 0.70710678">
+    <body name="Base" childclass="so_arm100" pos="-0.138 -0.094 -0.006" quat="0.70710678 0 0 0.70710678">
       <geom type="mesh" mesh="Base" class="visual" />
       <geom type="mesh" mesh="Base_Motor" class="motor_visual" />
       <geom type="mesh" mesh="Base" class="collision" />
