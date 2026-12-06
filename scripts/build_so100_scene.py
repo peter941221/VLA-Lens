@@ -37,6 +37,10 @@ base = deepcopy(robot_worldbody.find("body"))
 if base is None:
     raise RuntimeError("SO-100 robot body is missing")
 base.set("pos", "0 0 0")
+# Menagerie's native base faces away from the tabletop task. The SO-100
+# follower profile rotates the assembly +90 degrees around Z to face the work
+# area, which is also the orientation used by the demonstrations.
+base.set("quat", "0.70710678 0 0 0.70710678")
 worldbody.append(base)
 
 for section_name in ("actuator", "contact"):
@@ -50,7 +54,7 @@ if fixed_jaw is None:
     raise RuntimeError("SO-100 Fixed_Jaw body is missing")
 ET.SubElement(fixed_jaw, "camera", {
     "name": "wrist_cam", "pos": "0 -0.10 0.02",
-    "xyaxes": "1 0 0 0 0.72 0.69", "fovy": "61",
+    "xyaxes": "0.439397 -0.000009 -0.898293 -0.376505 0.907922 -0.184176", "fovy": "61",
 })
 scene.set("model", "so100_tabletop")
 compiler = scene.find("compiler")
