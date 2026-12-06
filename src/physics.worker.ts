@@ -1,5 +1,6 @@
 import loadMujoco from "@mujoco/mujoco";
 import { toSo101Controls } from "./action";
+import { transformMeshVertices } from "./mesh";
 import { PHYSICS_DT, type WorkerMessage, type WorkerRequest, type WorkerSnapshot } from "./protocol";
 
 let sessionId = 0;
@@ -60,12 +61,15 @@ function snapshot(): WorkerMessage {
   const geomPoses: NonNullable<WorkerSnapshot["geomPoses"][number]>[] = Array.from({ length: model.ngeom }, (_, id) => {
     if (model.geom_group[id] >= 3) return null;
     const geom = model.geom(id);
+    const materialId = Number(model.geom_matid[id]);
+    const colorRgba = materialId >= 0 ? tuple(model.mat_rgba).slice(materialId * 4, materialId * 4 + 4) : tuple(geom.rgba).slice(0, 4);
     return {
       id, type: Number(model.geom_type[id]), meshId: Number(model.geom_dataid[id]),
+      bodyName: model.body(geom.bodyid).name,
       position: tuple(data.geom_xpos).slice(id * 3, id * 3 + 3),
       quaternion: tuple(data.geom_xquat).slice(id * 4, id * 4 + 4),
       size: tuple(geom.size).slice(0, 3),
-      rgba: tuple(geom.rgba).slice(0, 4),
+      rgba: colorRgba,
     };
   }).filter((pose: any): pose is NonNullable<WorkerSnapshot["geomPoses"][number]> => pose !== null);
   const joints = Object.fromEntries(jointNames.map((name) => {
@@ -113,7 +117,11 @@ async function initialize(assetBaseUrl: string): Promise<void> {
     const faceEnd = faceStart + model.mesh_facenum[id] * 3;
     return {
       id,
-      positions: Float32Array.from(model.mesh_vert.subarray(vertexStart, vertexEnd)),
+      positions: transformMeshVertices(
+        model.mesh_vert.subarray(vertexStart, vertexEnd),
+        model.mesh_pos.subarray(id * 3, id * 3 + 3),
+        model.mesh_quat.subarray(id * 4, id * 4 + 4),
+      ),
       indices: Uint32Array.from(model.mesh_face.subarray(faceStart, faceEnd)),
     };
   });

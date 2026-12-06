@@ -13,4 +13,6 @@ The implementation currently uses the pinned upstream SO-101 scene assets in `pu
 
 `npm run check` runs TypeScript checks. `npm run build` creates a static production bundle.
 
-See [the technical design and development plan](gitignore/VLA-Lens_Technical_Plan.md) for the observation contract, coordinate conversion, timing model, and phase acceptance criteria.
+Use `Load replay` in the workbench to open a JSON package exported by `Export sample`. The replay loader checks schema version, increasing physics steps, both camera records, and pose arrays before replacing the live timeline.
+
+The local technical design and development plan is kept outside the public source tree; the public implementation exposes the validated replay contract through `src/replay.ts` and the Phase 002 tests.

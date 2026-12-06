@@ -18,7 +18,7 @@ export type WorkerSnapshot = {
   qpos: number[];
   bodies: Record<string, { position: [number, number, number]; quaternion: [number, number, number, number] }>;
   cameras: Record<string, { position: [number, number, number]; rotation: number[]; fovy: number; width: 640; height: 480 }>;
-  geomPoses: { id: number; type: number; meshId: number; position: number[]; quaternion: number[]; size: number[]; rgba: number[] }[];
+  geomPoses: { id: number; type: number; meshId: number; bodyName: string; position: number[]; quaternion: number[]; size: number[]; rgba: number[] }[];
   joints: Record<string, number>;
 };
 
