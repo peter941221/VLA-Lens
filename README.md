@@ -15,4 +15,6 @@ The implementation currently uses the pinned upstream SO-101 scene assets in `pu
 
 Use `Load replay` in the workbench to open a JSON package exported by `Export sample`. The replay loader checks schema version, increasing physics steps, both camera records, and pose arrays before replacing the live timeline.
 
+`Play` advances the 2 ms MuJoCo physics clock; it does not move the arm because no policy controller is connected yet. To perturb the fixture, press and drag the red cube in the main viewport, then release it. `Step` advances one physics step, `Reset scene` restores the initial pose, and the timeline controls recorded observations after a replay package is loaded.
+
 The local technical design and development plan is kept outside the public source tree; the public implementation exposes the validated replay contract through `src/replay.ts` and the Phase 002 tests.

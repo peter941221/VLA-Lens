@@ -15,7 +15,7 @@ app.innerHTML = `
     <main class="workspace">
       <section class="viewport"><div id="viewport"></div><div class="viewport-label">SCENE / SO-101 TABLETOP</div></section>
       <aside class="panel">
-        <section><h1>Replay fixture</h1><p>Physics, camera snapshots, and pointer perturbation share one observation clock.</p><div class="button-row" style="margin-top:16px"><button class="primary" id="play" title="Pause simulation">Pause</button><button id="step" title="Advance one physics step">Step</button><button id="reset">Reset scene</button><button id="record">Export sample</button><button id="load-replay">Load replay</button><input id="replay-file" type="file" accept="application/json" hidden /></div></section>
+        <section><h1>Replay fixture</h1><p>Play advances physics; the arm holds its initial pose until a policy is connected. Drag the red cube to perturb the scene.</p><div class="button-row" style="margin-top:16px"><button class="primary" id="play" title="Pause simulation">Pause</button><button id="step" title="Advance one physics step">Step</button><button id="reset">Reset scene</button><button id="record">Export sample</button><button id="load-replay">Load replay</button><input id="replay-file" type="file" accept="application/json" hidden /></div></section>
         <section><h2>Timeline</h2><div class="timeline"><div class="timeline-label"><span id="step-label">step 0</span><span id="time-label">0.000 s</span></div><input id="timeline" type="range" min="0" max="0" value="0" step="1" /></div><div class="readout"><div><dt>physics rate</dt><dd>${1 / PHYSICS_DT} Hz</dd></div><div><dt>control rate</dt><dd>${CONTROL_HZ} Hz</dd></div><div><dt>observations</dt><dd id="observation-label">0</dd></div><div><dt>session</dt><dd id="session-label">1</dd></div></div></section>
         <section><h2>Camera snapshots</h2><div class="camera-grid"><figure><canvas id="front-camera" width="640" height="480"></canvas><figcaption>front / 640 x 480</figcaption></figure><figure><canvas id="wrist-camera" width="640" height="480"></canvas><figcaption>wrist / 640 x 480</figcaption></figure></div><div class="signal-controls"><label><input id="signal-toggle" type="checkbox" checked /> Project calibration signal</label><select id="signal-camera" aria-label="Signal camera"><option value="front">front</option><option value="wrist">wrist</option></select><label><input id="ghost-toggle" type="checkbox" /> Next recorded pose</label></div><p id="signal-label" style="margin-top:10px">signal: synthetic spatial calibration</p></section>
         <section><h2>Event log</h2><div class="log" id="log"></div></section>
@@ -96,7 +96,16 @@ function updateGeometries(snapshot: WorkerSnapshot): void {
       const material = createProjectiveMaterial(baseColor);
       const mesh = new THREE.Mesh(makeGeometry(pose.type, pose.size, pose.meshId), material);
       mesh.name = `geom-${pose.id}`;
-      scene.add(mesh);
+      if (pose.bodyName === "red_cube") {
+        let pickGroup = objects.get("red_cube") as THREE.Group | undefined;
+        if (!pickGroup) {
+          pickGroup = new THREE.Group();
+          pickGroup.name = "red_cube";
+          objects.set("red_cube", pickGroup);
+          scene.add(pickGroup);
+        }
+        pickGroup.add(mesh);
+      } else scene.add(mesh);
       geometryObjects.set(pose.id, mesh);
     }
     const object = geometryObjects.get(pose.id)!;
@@ -456,8 +465,35 @@ ghostToggle.addEventListener("change", () => { if (latest) updateGhost(latest); 
 
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
-viewport.addEventListener("pointerdown", (event) => { pointer.set((event.offsetX / viewport.clientWidth) * 2 - 1, -(event.offsetY / viewport.clientHeight) * 2 + 1); raycaster.setFromCamera(pointer, camera); const hit = raycaster.intersectObject(objects.get("red_cube")!, true)[0]; if (hit) { dragActive = true; viewport.setPointerCapture(event.pointerId); addLog("drag started: red_cube"); } });
-viewport.addEventListener("pointermove", (event) => { if (!dragActive) return; const x = (event.offsetX / viewport.clientWidth - 0.5) * 0.8; const y = (0.5 - event.offsetY / viewport.clientHeight) * 0.6; send({ type: "drag", target: [x, y, 0.035] }); });
-viewport.addEventListener("pointerup", (event) => { if (!dragActive) return; dragActive = false; viewport.releasePointerCapture(event.pointerId); send({ type: "drag", target: null }); addLog("drag released"); });
+const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.035);
+function updatePointerRay(event: PointerEvent): void {
+  const bounds = viewport.getBoundingClientRect();
+  pointer.set((event.clientX - bounds.left) / bounds.width * 2 - 1, -((event.clientY - bounds.top) / bounds.height) * 2 + 1);
+  raycaster.setFromCamera(pointer, camera);
+}
+viewport.addEventListener("pointerdown", (event) => {
+  updatePointerRay(event);
+  const target = objects.get("red_cube");
+  const hit = target ? raycaster.intersectObject(target, true)[0] : undefined;
+  if (!hit) return;
+  dragActive = true;
+  viewport.classList.add("dragging");
+  viewport.setPointerCapture(event.pointerId);
+  addLog("drag started: red_cube");
+});
+viewport.addEventListener("pointermove", (event) => {
+  if (!dragActive) return;
+  updatePointerRay(event);
+  const point = raycaster.ray.intersectPlane(dragPlane, new THREE.Vector3());
+  if (point) send({ type: "drag", target: [point.x, -point.z, point.y] });
+});
+viewport.addEventListener("pointerup", (event) => {
+  if (!dragActive) return;
+  dragActive = false;
+  viewport.classList.remove("dragging");
+  viewport.releasePointerCapture(event.pointerId);
+  send({ type: "drag", target: null });
+  addLog("drag released");
+});
 
 void start().then(() => requestAnimationFrame(frame)).catch((error: unknown) => { statusElement.textContent = "renderer error"; addLog(error instanceof Error ? error.message : String(error)); });
