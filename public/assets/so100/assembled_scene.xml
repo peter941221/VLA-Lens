@@ -1,5 +1,5 @@
 <mujoco model="so100_tabletop">
-  <compiler meshdir="assets/" />
+  <compiler meshdir="assets/" angle="radian" />
   <statistic center="0.2 0 0.1" extent="0.6" />
   <option cone="elliptic" impratio="10" />
   <visual>

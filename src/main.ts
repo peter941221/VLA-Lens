@@ -6,6 +6,7 @@ import { CONTROL_HZ, PHYSICS_DT, type WorkerMessage, type WorkerSnapshot, type W
 import { computeDeterministicAction } from "./policy";
 import { projectMujocoPoint } from "./projection";
 import { validateReplayEpisode, type ReplayObservation } from "./replay";
+import { hasVisibleCameraContent } from "./camera";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 if (!app) throw new Error("Application root is missing");
@@ -102,11 +103,17 @@ function snapshotToPolicyState(snapshot: WorkerSnapshot): number[] {
 
 async function requestSmolVlaChunk(snapshot: WorkerSnapshot, firstActionTick: number): Promise<void> {
   if (smolVlaInFlight) return;
+  const exactImageKey = `${snapshot.sessionId}-${snapshot.physicsStep}`;
+  const cameraImages = cameraImageHistory.get(exactImageKey) ?? [...cameraImageHistory.entries()]
+    .filter(([key]) => key.startsWith(`${snapshot.sessionId}-`))
+    .at(-1)?.[1];
+  if (!cameraImages) {
+    policyStatus.textContent = "policy: waiting for valid front and wrist camera frames";
+    return;
+  }
   smolVlaInFlight = true;
   try {
-    const front = document.querySelector<HTMLCanvasElement>("#front-camera")!.toDataURL("image/jpeg", 0.9);
-    const wrist = document.querySelector<HTMLCanvasElement>("#wrist-camera")!.toDataURL("image/jpeg", 0.9);
-    const response = await fetch("http://127.0.0.1:8765/predict", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state: snapshotToPolicyState(snapshot), front, wrist, task: taskInstruction.value, applyTick: firstActionTick }) });
+    const response = await fetch("http://127.0.0.1:8765/predict", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state: snapshotToPolicyState(snapshot), front: cameraImages.front, wrist: cameraImages.wrist, task: taskInstruction.value, applyTick: firstActionTick }) });
     const result = await response.json() as { actions?: number[][]; source?: string; latencyMs?: number; error?: string; firstActionTick?: number; controlEnabled?: boolean };
     if (!response.ok || !result.actions?.length) throw new Error(result.error ?? `bridge returned ${response.status}`);
     if (!result.controlEnabled) throw new Error("checkpoint is diagnostic-only; fine-tune a task checkpoint before control");
@@ -340,6 +347,8 @@ function drawCameraDiagnostic(canvas: HTMLCanvasElement, cameraName: "front" | "
   context.fillStyle = "#9ab8ae";
   context.font = "16px monospace";
   context.fillText(`${cameraName} / obs ${snapshot.physicsStep}`, 40, 52);
+  context.fillStyle = "#e2a46f";
+  context.fillText("camera readback unavailable", 40, 78);
   context.fillStyle = "#636e67";
   context.fillRect(130, 315, 380, 18);
   context.fillStyle = cameraName === "front" ? "#d44d3c" : "#4fb477";
@@ -373,7 +382,7 @@ async function renderCameras(snapshot: WorkerSnapshot): Promise<void> {
       renderer.setRenderTarget(null);
       const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, pose.width, pose.height) as Uint8Array;
       const canvas = document.querySelector<HTMLCanvasElement>(`#${canvasId}`)!;
-      if (pixels.every((value) => value === 0)) {
+      if (!hasVisibleCameraContent(pixels)) {
         drawCameraDiagnostic(canvas, cameraName, snapshot);
         hasRealCameraImages = false;
         continue;
@@ -394,6 +403,7 @@ async function renderCameras(snapshot: WorkerSnapshot): Promise<void> {
         wrist: document.querySelector<HTMLCanvasElement>("#wrist-camera")!.toDataURL("image/jpeg", 0.92),
       });
     } else if (!hasRealCameraImages) cameraImageHistory.delete(imageKey);
+    if (cameraImageHistory.size > 32) cameraImageHistory.delete(cameraImageHistory.keys().next().value!);
   } finally {
     if (latest) {
       updateGeometries(latest);
@@ -525,7 +535,22 @@ document.querySelector<HTMLButtonElement>("#policy-toggle")!.addEventListener("c
 smolVlaToggle.addEventListener("click", async () => {
   if (replayMode) { addLog("reset the live scene before starting SmolVLA"); return; }
   if (isSmolVlaEnabled) { isSmolVlaEnabled = false; smolVlaToggle.textContent = "Start SmolVLA"; policyStatus.textContent = "policy: off · SmolVLA stopped"; addLog("SmolVLA stopped"); return; }
-  try { const health = await fetch("http://127.0.0.1:8765/health"); const details = await health.json() as { controlEnabled?: boolean; model?: string }; if (!health.ok) throw new Error(`bridge returned ${health.status}`); if (!details.controlEnabled) throw new Error(`${details.model ?? "checkpoint"} is diagnostic-only; fine-tune a task checkpoint before control`); } catch (error) { policyStatus.textContent = "policy: SmolVLA diagnostic-only"; addLog(`SmolVLA health check: ${error instanceof Error ? error.message : String(error)}`); return; }
+  try {
+    const health = await fetch("http://127.0.0.1:8765/health");
+    const details = await health.json() as { controlEnabled?: boolean; model?: string };
+    if (!health.ok) throw new Error(`bridge returned ${health.status}`);
+    if (!details.controlEnabled) {
+      policyStatus.textContent = `policy: ${details.model ?? "checkpoint"} is diagnostic-only; use Start demo policy for simulation motion`;
+      smolVlaToggle.textContent = "SmolVLA needs task fine-tuning";
+      smolVlaToggle.title = "The base checkpoint is not trained for this SO-100 task. Use a task-finetuned checkpoint to enable control.";
+      addLog("SmolVLA control blocked: this checkpoint is not task-finetuned; demo policy remains available");
+      return;
+    }
+  } catch (error) {
+    policyStatus.textContent = "policy: SmolVLA bridge unavailable";
+    addLog(`SmolVLA health check: ${error instanceof Error ? error.message : String(error)}`);
+    return;
+  }
   isPolicyEnabled = false; isSmolVlaEnabled = true; lastPolicyChunkStart = -1; smolVlaToggle.textContent = "Stop SmolVLA"; document.querySelector<HTMLButtonElement>("#policy-toggle")!.textContent = "Start demo policy"; policyStatus.textContent = "policy: SmolVLA bridge connected · waiting for action"; addLog(`SmolVLA started: ${taskInstruction.value}`);
 });
 document.querySelector<HTMLButtonElement>("#policy-preview")!.addEventListener("click", () => {

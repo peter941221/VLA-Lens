@@ -1,0 +1,20 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { hasVisibleCameraContent } from "../src/camera.ts";
+
+test("rejects a black camera readback even when the alpha channel is opaque", () => {
+  const pixels = new Uint8Array(640 * 480 * 4);
+  for (let index = 3; index < pixels.length; index += 4) pixels[index] = 255;
+  assert.equal(hasVisibleCameraContent(pixels), false);
+});
+
+test("accepts camera frames with enough visible RGB pixels", () => {
+  const pixels = new Uint8Array(100 * 100 * 4);
+  for (let index = 3; index < pixels.length; index += 4) pixels[index] = 255;
+  for (let pixel = 0; pixel < 50; pixel += 1) pixels[pixel * 4] = 80;
+  assert.equal(hasVisibleCameraContent(pixels), true);
+});
+
+test("rejects malformed RGBA buffers", () => {
+  assert.equal(hasVisibleCameraContent(new Uint8Array([0, 0, 0])), false);
+});

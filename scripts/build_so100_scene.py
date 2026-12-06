@@ -54,10 +54,14 @@ ET.SubElement(fixed_jaw, "camera", {
 })
 scene.set("model", "so100_tabletop")
 compiler = scene.find("compiler")
+robot_compiler = robot.find("compiler")
+if robot_compiler is None:
+    raise RuntimeError("SO-100 model is missing compiler settings")
 if compiler is None:
     compiler = ET.Element("compiler")
     scene.insert(0, compiler)
 compiler.set("meshdir", "assets/")
+compiler.set("angle", robot_compiler.get("angle", "degree"))
 ET.indent(scene, space="  ")
 OUTPUT_PATH.write_text(ET.tostring(scene, encoding="unicode") + "\n", encoding="utf-8")
 print(f"wrote {OUTPUT_PATH.relative_to(ROOT)}")

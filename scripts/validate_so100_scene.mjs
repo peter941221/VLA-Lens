@@ -28,6 +28,12 @@ try {
     assert.ok(mujoco.mj_name2id(compiledModel, mujoco.mjtObj.mjOBJ_JOINT.value, name) >= 0, `missing joint ${name}`);
     assert.ok(mujoco.mj_name2id(compiledModel, mujoco.mjtObj.mjOBJ_ACTUATOR.value, name) >= 0, `missing actuator ${name}`);
   }
+  const expectedRanges = [[-1.92, 1.92], [-3.32, 0.174], [-0.174, 3.14], [-1.66, 1.66], [-2.79, 2.79], [-0.174, 1.75]];
+  for (let index = 0; index < expectedRanges.length; index += 1) {
+    for (let bound = 0; bound < 2; bound += 1) {
+      assert.ok(Math.abs(compiledModel.actuator_ctrlrange[index * 2 + bound] - expectedRanges[index][bound]) < 0.001, `actuator ${index} range must retain Menagerie radians`);
+    }
+  }
   for (const name of ["red_cube", "green_cube", "blue_cube", "yellow_cube", "box", "Base", "Rotation_Pitch", "Upper_Arm", "Lower_Arm", "Wrist_Pitch_Roll", "Fixed_Jaw", "Moving_Jaw"]) {
     assert.ok(mujoco.mj_name2id(compiledModel, mujoco.mjtObj.mjOBJ_BODY.value, name) >= 0, `missing body ${name}`);
   }
