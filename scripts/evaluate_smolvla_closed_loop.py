@@ -96,9 +96,11 @@ def rollout(model: mujoco.MjModel, renderer: mujoco.Renderer, endpoint: str, sec
     decision_count = 0
     while sim_ticks < max_sim_ticks:
         renderer.update_scene(data, camera="top")
-        front = renderer.render().copy()
+        # MuJoCo's offscreen readback is bottom-origin; dataset tensors are
+        # top-origin, matching the browser's explicit row inversion.
+        front = np.flipud(renderer.render()).copy()
         renderer.update_scene(data, camera="wrist_cam")
-        wrist = renderer.render().copy()
+        wrist = np.flipud(renderer.render()).copy()
         action_chunk, latency = call_bridge(endpoint, {
             "state": state_degrees(data, model),
             "front": image_url(front),
