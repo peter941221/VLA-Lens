@@ -55,7 +55,12 @@ def main() -> None:
     max_height = float(cube_initial[2])
     max_joint_error_degrees = np.zeros(5, dtype=np.float64)
     jaw_contact_frames = 0
+    fixed_jaw_contact_frames = 0
+    moving_jaw_contact_frames = 0
+    two_jaw_contact_frames = 0
     max_jaw_contact_force = 0.0
+    minimum_contact_distance = float("inf")
+    joint_errors = []
     diagnostics = {}
     count = min(args.frames, len(dataset))
     for index in range(count):
@@ -66,19 +71,27 @@ def main() -> None:
         actual_state = np.array([np.rad2deg(data.qpos[model.jnt_qposadr[model.jnt(name).id]]) for name in JOINT_NAMES[:5]])
         desired_state = dataset[index]["action"].numpy()[:5]
         max_joint_error_degrees = np.maximum(max_joint_error_degrees, np.abs(actual_state - desired_state))
+        joint_errors.append(np.abs(actual_state - desired_state))
         cube_body_id = model.body("red_cube").id
         jaw_body_ids = {model.body("Fixed_Jaw").id, model.body("Moving_Jaw").id}
         has_jaw_contact = False
+        contact_jaw_names = set()
         for contact_index in range(data.ncon):
             contact = data.contact[contact_index]
             body_a = int(model.geom_bodyid[contact.geom1])
             body_b = int(model.geom_bodyid[contact.geom2])
             if (body_a == cube_body_id and body_b in jaw_body_ids) or (body_b == cube_body_id and body_a in jaw_body_ids):
                 has_jaw_contact = True
+                jaw_body_id = body_b if body_a == cube_body_id else body_a
+                contact_jaw_names.add(model.body(jaw_body_id).name)
+                minimum_contact_distance = min(minimum_contact_distance, float(contact.dist))
                 force = np.zeros(6)
                 mujoco.mj_contactForce(model, data, contact_index, force)
                 max_jaw_contact_force = max(max_jaw_contact_force, float(np.linalg.norm(force[:3])))
         jaw_contact_frames += int(has_jaw_contact)
+        fixed_jaw_contact_frames += int("Fixed_Jaw" in contact_jaw_names)
+        moving_jaw_contact_frames += int("Moving_Jaw" in contact_jaw_names)
+        two_jaw_contact_frames += int(len(contact_jaw_names) == 2)
         if index in (100, 110, 120, 130, 140, 149):
             diagnostics[str(index)] = {
                 "desired": desired_state.round(2).tolist(),
@@ -95,8 +108,14 @@ def main() -> None:
         "frames": count,
         "minJawDistanceM": min_distance,
         "jawContactFrames": jaw_contact_frames,
+        "fixedJawContactFrames": fixed_jaw_contact_frames,
+        "movingJawContactFrames": moving_jaw_contact_frames,
+        "twoJawContactFrames": two_jaw_contact_frames,
         "maxJawContactForceN": max_jaw_contact_force,
+        "minimumContactDistanceM": minimum_contact_distance if np.isfinite(minimum_contact_distance) else None,
         "maxJointTrackingErrorDegrees": max_joint_error_degrees.round(2).tolist(),
+        "jointTrackingMaeDegrees": np.mean(np.asarray(joint_errors), axis=0).round(2).tolist() if joint_errors else None,
+        "jointTrackingP90Degrees": np.percentile(np.asarray(joint_errors), 90, axis=0).round(2).tolist() if joint_errors else None,
         "contactWindowDiagnostics": diagnostics,
         "cubeDisplacementM": float(np.linalg.norm(data.body("red_cube").xpos - cube_initial)),
         "maxCubeHeightM": max_height,
