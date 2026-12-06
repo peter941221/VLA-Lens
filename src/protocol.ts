@@ -1,6 +1,7 @@
 export const PHYSICS_DT = 0.002;
 export const CONTROL_HZ = 30;
 export const CONTROL_PERIOD_STEPS = 500 / CONTROL_HZ;
+export type PolicyActionChunk = { firstActionTick: number; strideTicks: number; actions: number[][] };
 
 export type WorkerRequest =
   | { type: "initialize"; assetBaseUrl: string }
@@ -8,7 +9,8 @@ export type WorkerRequest =
   | { type: "step"; elapsedSeconds: number }
   | { type: "advance"; steps: number }
   | { type: "drag"; target: [number, number, number] | null }
-  | { type: "apply-action"; action: number[]; tick: number };
+  | { type: "apply-action"; chunk: PolicyActionChunk }
+  | { type: "preview-actions"; actions: number[][]; firstActionTick: number; stepsPerAction: number };
 
 export type WorkerSnapshot = {
   type: "snapshot";
@@ -27,4 +29,4 @@ export type WorkerMessage = WorkerSnapshot | {
   sessionId: number;
   model: string;
   meshes: { id: number; positions: Float32Array; indices: Uint32Array }[];
-} | { type: "error" | "warning"; message: string };
+} | { type: "policy-preview"; snapshots: WorkerSnapshot[]; firstActionTick: number; source: string } | { type: "control-applied"; requestedTick: number; appliedTick: number; actionIndex: number } | { type: "error" | "warning"; message: string };

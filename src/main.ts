@@ -3,6 +3,7 @@ import { MeshStandardNodeMaterial, WebGPURenderer } from "three/webgpu";
 import { color, mix, positionWorld, select, texture, uniform, vec4 } from "three/tsl";
 import "./styles.css";
 import { CONTROL_HZ, PHYSICS_DT, type WorkerMessage, type WorkerSnapshot, type WorkerRequest } from "./protocol";
+import { computeDeterministicAction } from "./policy";
 import { projectMujocoPoint } from "./projection";
 import { validateReplayEpisode, type ReplayObservation } from "./replay";
 
@@ -15,9 +16,9 @@ app.innerHTML = `
     <main class="workspace">
       <section class="viewport"><div id="viewport"></div><div class="viewport-label">SCENE / SO-101 TABLETOP</div></section>
       <aside class="panel">
-        <section><h1>Replay fixture</h1><p>Play advances physics; the arm holds its initial pose until a policy is connected. Drag the red cube to perturb the scene.</p><div class="button-row" style="margin-top:16px"><button class="primary" id="play" title="Pause simulation">Pause</button><button id="step" title="Advance one physics step">Step</button><button id="reset">Reset scene</button><button id="record">Export sample</button><button id="load-replay">Load replay</button><input id="replay-file" type="file" accept="application/json" hidden /></div></section>
+        <section><h1>Replay fixture</h1><p>Run the deterministic demo policy to move the arm. It is a timing test, not a trained task policy. Drag the red cube to perturb the scene.</p><div class="button-row" style="margin-top:16px"><button class="primary" id="play" title="Pause simulation">Pause</button><button id="step" title="Advance one physics step">Step</button><button id="policy-toggle">Start demo policy</button><button id="policy-preview">Preview future</button><button id="reset">Reset scene</button><button id="record">Export sample</button><button id="load-replay">Load replay</button><input id="replay-file" type="file" accept="application/json" hidden /></div><label class="task-control">Task <input id="task-instruction" value="Move the robot arm through a safe demonstration motion." /></label><p id="policy-status" style="margin-top:10px">policy: off · SmolVLA runtime not installed</p></section>
         <section><h2>Timeline</h2><div class="timeline"><div class="timeline-label"><span id="step-label">step 0</span><span id="time-label">0.000 s</span></div><input id="timeline" type="range" min="0" max="0" value="0" step="1" /></div><div class="readout"><div><dt>physics rate</dt><dd>${1 / PHYSICS_DT} Hz</dd></div><div><dt>control rate</dt><dd>${CONTROL_HZ} Hz</dd></div><div><dt>observations</dt><dd id="observation-label">0</dd></div><div><dt>session</dt><dd id="session-label">1</dd></div></div></section>
-        <section><h2>Camera snapshots</h2><div class="camera-grid"><figure><canvas id="front-camera" width="640" height="480"></canvas><figcaption>front / 640 x 480</figcaption></figure><figure><canvas id="wrist-camera" width="640" height="480"></canvas><figcaption>wrist / 640 x 480</figcaption></figure></div><div class="signal-controls"><label><input id="signal-toggle" type="checkbox" checked /> Project calibration signal</label><select id="signal-camera" aria-label="Signal camera"><option value="front">front</option><option value="wrist">wrist</option></select><label><input id="ghost-toggle" type="checkbox" /> Next recorded pose</label></div><p id="signal-label" style="margin-top:10px">signal: synthetic spatial calibration</p></section>
+        <section><h2>Camera snapshots</h2><div class="camera-grid"><figure><canvas id="front-camera" width="640" height="480"></canvas><figcaption>front / 640 x 480</figcaption></figure><figure><canvas id="wrist-camera" width="640" height="480"></canvas><figcaption>wrist / 640 x 480</figcaption></figure></div><div class="signal-controls"><label><input id="signal-toggle" type="checkbox" checked /> Project calibration signal</label><select id="signal-camera" aria-label="Signal camera"><option value="front">front</option><option value="wrist">wrist</option></select><label><input id="ghost-toggle" type="checkbox" /> Next recorded pose</label><label><input id="policy-ghost-toggle" type="checkbox" checked /> Predicted policy path</label></div><p id="signal-label" style="margin-top:10px">signal: synthetic spatial calibration</p><p id="forecast-label" style="margin-top:6px">forecast: none</p></section>
         <section><h2>Event log</h2><div class="log" id="log"></div></section>
       </aside>
     </main>
@@ -37,6 +38,10 @@ const replayFile = document.querySelector<HTMLInputElement>("#replay-file")!;
 const signalToggle = document.querySelector<HTMLInputElement>("#signal-toggle")!;
 const signalCamera = document.querySelector<HTMLSelectElement>("#signal-camera")!;
 const ghostToggle = document.querySelector<HTMLInputElement>("#ghost-toggle")!;
+const policyGhostToggle = document.querySelector<HTMLInputElement>("#policy-ghost-toggle")!;
+const policyStatus = document.querySelector<HTMLElement>("#policy-status")!;
+const forecastLabel = document.querySelector<HTMLElement>("#forecast-label")!;
+const taskInstruction = document.querySelector<HTMLInputElement>("#task-instruction")!;
 
 const worker = new Worker(new URL("./physics.worker.ts", import.meta.url), { type: "module" });
 const send = (message: WorkerRequest) => worker.postMessage(message);
@@ -53,6 +58,9 @@ let isPlaying = true;
 let replayMode = false;
 let replayClock = 0;
 let replayPreviousIndex = -1;
+let isPolicyEnabled = false;
+let lastPolicyChunkStart = -1;
+let policyForecast: WorkerSnapshot[] = [];
 let renderer: WebGPURenderer;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color("#0c0e10");
@@ -63,6 +71,7 @@ const objects = new Map<string, THREE.Object3D>();
 const geometryObjects = new Map<number, THREE.Mesh>();
 const meshGeometries = new Map<number, THREE.BufferGeometry>();
 const ghostGeometries = new Map<number, THREE.Mesh>();
+const policyGhostGeometries = new Map<string, THREE.Mesh>();
 const cameraImageHistory = new Map<string, { front: string; wrist: string }>();
 const robotBodyNames = new Set(["base", "shoulder", "upper_arm", "lower_arm", "wrist", "gripper", "camera_mount", "moving_jaw_so101_v1"]);
 const AXIS_CONVERSION = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
@@ -78,6 +87,10 @@ const depthTolerance = uniform(0.002);
 const projectedDepthTexture = texture(new THREE.DepthTexture(640, 480, THREE.UnsignedIntType));
 const signalTexture = texture(new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat));
 let currentSignalData: THREE.DataTexture | undefined;
+
+function makeDemoActionChunk(snapshot: WorkerSnapshot, firstActionTick: number): number[][] {
+  return Array.from({ length: 6 }, (_, index) => computeDeterministicAction(snapshot, firstActionTick + index));
+}
 
 function makeGeometry(shape: number, size: number[], meshId: number): THREE.BufferGeometry {
   let geometry: THREE.BufferGeometry;
@@ -132,6 +145,38 @@ function updateGhost(snapshot: WorkerSnapshot): void {
     const source = new THREE.Quaternion(futurePose.quaternion[1], futurePose.quaternion[2], futurePose.quaternion[3], futurePose.quaternion[0]);
     ghost.quaternion.copy(AXIS_CONVERSION).multiply(source).multiply(AXIS_CONVERSION.clone().invert());
   }
+}
+
+function updatePolicyGhosts(): void {
+  const activeKeys = new Set<string>();
+  if (policyGhostToggle.checked && policyForecast.length > 0) {
+    const forecastFrames = [...new Set([0, Math.floor((policyForecast.length - 1) / 2), policyForecast.length - 1])];
+    forecastFrames.forEach((frameIndex, displayIndex) => {
+      const future = policyForecast[frameIndex];
+      for (const pose of future.geomPoses) {
+        if (!robotBodyNames.has(pose.bodyName)) continue;
+        const key = `${frameIndex}-${pose.id}`;
+        activeKeys.add(key);
+        let ghost = policyGhostGeometries.get(key);
+        if (!ghost) {
+          const source = geometryObjects.get(pose.id);
+          if (!source) continue;
+          ghost = new THREE.Mesh(source.geometry, new THREE.MeshBasicMaterial({
+            color: ["#58c5b2", "#e5bd54", "#ef8267"][displayIndex], wireframe: true, transparent: true,
+            opacity: [0.28, 0.42, 0.62][displayIndex], depthWrite: false,
+          }));
+          ghost.renderOrder = 2;
+          scene.add(ghost);
+          policyGhostGeometries.set(key, ghost);
+        }
+        ghost.visible = true;
+        ghost.position.set(pose.position[0], pose.position[2], -pose.position[1]);
+        const source = new THREE.Quaternion(pose.quaternion[1], pose.quaternion[2], pose.quaternion[3], pose.quaternion[0]);
+        ghost.quaternion.copy(AXIS_CONVERSION).multiply(source).multiply(AXIS_CONVERSION.clone().invert());
+      }
+    });
+  }
+  for (const [key, ghost] of policyGhostGeometries) if (!activeKeys.has(key)) ghost.visible = false;
 }
 
 function createProjectiveMaterial(baseColor: THREE.Color): MeshStandardNodeMaterial {
@@ -236,6 +281,7 @@ function updateScene(snapshot: WorkerSnapshot, forceCameraCapture = false): void
   latest = snapshot;
   updateGeometries(snapshot);
   updateGhost(snapshot);
+  updatePolicyGhosts();
   setProjectiveSignal(snapshot, signalCamera.value as "front" | "wrist");
   stepLabel.textContent = `step ${snapshot.physicsStep}`;
   timeLabel.textContent = `${snapshot.simTime.toFixed(3)} s`;
@@ -360,7 +406,18 @@ function frame(now: number): void {
       isPlaying = false;
       document.querySelector<HTMLButtonElement>("#play")!.textContent = "Play";
     }
-  } else if (isPlaying && !replayMode && document.visibilityState === "visible") send({ type: "step", elapsedSeconds: elapsed });
+  } else if (isPlaying && !replayMode && document.visibilityState === "visible") {
+    send({ type: "step", elapsedSeconds: elapsed });
+    if (isPolicyEnabled && latest) {
+      const controlTick = Math.floor(latest.physicsStep / (500 / CONTROL_HZ));
+      const firstActionTick = controlTick + 1;
+      if (firstActionTick > lastPolicyChunkStart) {
+        lastPolicyChunkStart = firstActionTick;
+        const actions = makeDemoActionChunk(latest, firstActionTick);
+        send({ type: "apply-action", chunk: { firstActionTick, strideTicks: 1, actions } });
+      }
+    }
+  }
   requestAnimationFrame(frame);
 }
 
@@ -378,6 +435,13 @@ worker.onmessage = (event: MessageEvent<WorkerMessage>) => {
     addLog(message.model);
   }
   if (message.type === "snapshot" && !replayMode) { snapshots.push(message); if (snapshots.length > 500) snapshots.shift(); updateScene(message); }
+  if (message.type === "policy-preview") {
+    policyForecast = message.snapshots;
+    forecastLabel.textContent = `forecast: ${message.snapshots.length} predicted observations from ${message.source}`;
+    updatePolicyGhosts();
+    addLog(`policy preview: ${message.snapshots.length} future observations`);
+  }
+  if (message.type === "control-applied") addLog(`action ${message.actionIndex + 1} applied: requested tick ${message.requestedTick}, actual tick ${message.appliedTick}`);
   if (message.type === "error") { statusElement.textContent = "worker error"; addLog(message.message); }
   if (message.type === "warning") addLog(message.message);
 };
@@ -406,7 +470,31 @@ document.querySelector<HTMLButtonElement>("#step")!.addEventListener("click", ()
     updateScene(snapshots[selectedSnapshot], true);
   } else send({ type: "advance", steps: 1 });
 });
-document.querySelector<HTMLButtonElement>("#reset")!.addEventListener("click", () => { sessionId += 1; snapshots.length = 0; cameraImageHistory.clear(); selectedSnapshot = 0; latest = undefined; replayMode = false; isPlaying = true; signalLabel.textContent = "signal: synthetic spatial calibration"; for (const ghost of ghostGeometries.values()) ghost.visible = false; document.querySelector<HTMLButtonElement>("#play")!.textContent = "Pause"; send({ type: "reset", sessionId }); addLog(`reset session ${sessionId}`); });
+document.querySelector<HTMLButtonElement>("#reset")!.addEventListener("click", () => { sessionId += 1; snapshots.length = 0; cameraImageHistory.clear(); selectedSnapshot = 0; latest = undefined; replayMode = false; isPolicyEnabled = false; lastPolicyChunkStart = -1; policyForecast = []; policyStatus.textContent = "policy: off · SmolVLA runtime not installed"; forecastLabel.textContent = "forecast: none"; signalLabel.textContent = "signal: synthetic spatial calibration"; for (const ghost of ghostGeometries.values()) ghost.visible = false; document.querySelector<HTMLButtonElement>("#play")!.textContent = "Pause"; document.querySelector<HTMLButtonElement>("#policy-toggle")!.textContent = "Start demo policy"; send({ type: "reset", sessionId }); addLog(`reset session ${sessionId}`); });
+document.querySelector<HTMLButtonElement>("#policy-toggle")!.addEventListener("click", (event) => {
+  if (replayMode) { addLog("reset the live scene before starting policy control"); return; }
+  isPolicyEnabled = !isPolicyEnabled;
+  lastPolicyChunkStart = -1;
+  const button = event.currentTarget as HTMLButtonElement;
+  button.textContent = isPolicyEnabled ? "Stop demo policy" : "Start demo policy";
+  policyStatus.textContent = isPolicyEnabled ? "policy: deterministic stub · instruction is not consumed" : "policy: off · SmolVLA runtime not installed";
+  addLog(isPolicyEnabled ? `demo policy started; task input reserved for SmolVLA: ${taskInstruction.value}` : "demo policy stopped");
+  if (isPolicyEnabled) {
+    isPlaying = true;
+    document.querySelector<HTMLButtonElement>("#play")!.textContent = "Pause";
+    if (latest) {
+      const firstActionTick = Math.floor(latest.physicsStep / (500 / CONTROL_HZ)) + 1;
+      const actions = makeDemoActionChunk(latest, firstActionTick);
+      send({ type: "preview-actions", actions, firstActionTick, stepsPerAction: Math.round(500 / CONTROL_HZ) });
+    }
+  }
+});
+document.querySelector<HTMLButtonElement>("#policy-preview")!.addEventListener("click", () => {
+  if (!latest) return;
+  const firstActionTick = Math.floor(latest.physicsStep / (500 / CONTROL_HZ)) + 1;
+  const actions = makeDemoActionChunk(latest, firstActionTick);
+  send({ type: "preview-actions", actions, firstActionTick, stepsPerAction: Math.round(500 / CONTROL_HZ) });
+});
 document.querySelector<HTMLButtonElement>("#record")!.addEventListener("click", async () => {
   if (!latest) return;
   const captured = latest;
@@ -454,6 +542,7 @@ timeline.addEventListener("input", () => { selectedSnapshot = Number(timeline.va
 signalToggle.addEventListener("change", () => { if (latest) setProjectiveSignal(latest, signalCamera.value as "front" | "wrist"); });
 signalCamera.addEventListener("change", () => { if (latest) { setProjectiveSignal(latest, signalCamera.value as "front" | "wrist"); void drawCameras(latest); } });
 ghostToggle.addEventListener("change", () => { if (latest) updateGhost(latest); });
+policyGhostToggle.addEventListener("change", updatePolicyGhosts);
 
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();

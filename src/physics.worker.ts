@@ -1,7 +1,8 @@
 import loadMujoco from "@mujoco/mujoco";
 import { toSo101Controls } from "./action";
 import { transformMeshVertices } from "./mesh";
-import { PHYSICS_DT, type WorkerMessage, type WorkerRequest, type WorkerSnapshot } from "./protocol";
+import { selectChunkAction } from "./policy";
+import { CONTROL_HZ, PHYSICS_DT, type PolicyActionChunk, type WorkerMessage, type WorkerRequest, type WorkerSnapshot } from "./protocol";
 
 let sessionId = 0;
 let physicsStep = 0;
@@ -10,8 +11,11 @@ let data: any;
 let mujoco: any;
 let dragTarget: [number, number, number] | null = null;
 let lastAction = toSo101Controls([0, -60, 60, 35, 0, 30]);
+let lastPolicyValues = [0, -60, 60, 35, 0, 30];
 let timeBudget = 0;
 let pendingSessionId: number | null = null;
+let pendingChunk: PolicyActionChunk | null = null;
+let lastAppliedChunkIndex = -1;
 self.addEventListener("error", (event) => {
   send({ type: "error", message: `Worker runtime error: ${event.message}` });
 });
@@ -42,10 +46,10 @@ function assertReferences(): void {
   for (const [kind, name] of required) if (mujoco.mj_name2id(model, kind, name) < 0) throw new Error(`Fixture model is missing required element: ${name}`);
 }
 
-function snapshot(): WorkerMessage {
+function snapshot(sourceData: any = data, snapshotStep = physicsStep): WorkerSnapshot {
   const bodies: Record<string, any> = {};
   for (const name of bodyNames) {
-    const body = data.body(name);
+    const body = sourceData.body(name);
     bodies[name] = { position: tuple(body.xpos), quaternion: tuple(body.xquat) };
   }
   const cameras: Record<string, any> = {};
@@ -53,8 +57,8 @@ function snapshot(): WorkerMessage {
     const camera = data.cam(name);
     const cameraKey = name === "wrist_cam" ? "wrist" : "front";
     cameras[cameraKey] = {
-      position: tuple(data.cam_xpos).slice(camera.id * 3, camera.id * 3 + 3),
-      rotation: tuple(data.cam_xmat).slice(camera.id * 9, camera.id * 9 + 9),
+      position: tuple(sourceData.cam_xpos).slice(camera.id * 3, camera.id * 3 + 3),
+      rotation: tuple(sourceData.cam_xmat).slice(camera.id * 9, camera.id * 9 + 9),
       fovy: Number(model.cam_fovy[camera.id]), width: 640, height: 480,
     };
   }
@@ -66,17 +70,17 @@ function snapshot(): WorkerMessage {
     return {
       id, type: Number(model.geom_type[id]), meshId: Number(model.geom_dataid[id]),
       bodyName: model.body(geom.bodyid).name,
-      position: tuple(data.geom_xpos).slice(id * 3, id * 3 + 3),
-      quaternion: tuple(data.geom_xquat).slice(id * 4, id * 4 + 4),
+      position: tuple(sourceData.geom_xpos).slice(id * 3, id * 3 + 3),
+      quaternion: tuple(sourceData.geom_xquat).slice(id * 4, id * 4 + 4),
       size: tuple(geom.size).slice(0, 3),
       rgba: colorRgba,
     };
   }).filter((pose: any): pose is NonNullable<WorkerSnapshot["geomPoses"][number]> => pose !== null);
   const joints = Object.fromEntries(jointNames.map((name) => {
     const joint = model.jnt(name);
-    return [name, Number(data.qpos[model.jnt_qposadr[joint.id]])];
+    return [name, Number(sourceData.qpos[model.jnt_qposadr[joint.id]])];
   }));
-  return { type: "snapshot", sessionId, physicsStep, simTime: physicsStep * PHYSICS_DT, qpos: tuple(data.qpos), bodies, cameras, geomPoses, joints };
+  return { type: "snapshot", sessionId, physicsStep: snapshotStep, simTime: snapshotStep * PHYSICS_DT, qpos: tuple(sourceData.qpos), bodies, cameras, geomPoses, joints };
 }
 
 function send(message: WorkerMessage): void {
@@ -86,6 +90,33 @@ function send(message: WorkerMessage): void {
     return;
   }
   self.postMessage(message);
+}
+
+function previewActions(actions: number[][], stepsPerAction: number, firstActionTick: number): void {
+  if (actions.length === 0 || actions.length > 12) throw new Error("Policy preview requires 1 to 12 actions");
+  const previewData = new mujoco.MjData(model);
+  const stateType = mujoco.mjtState.mjSTATE_INTEGRATION.value;
+  const state = new Float64Array(mujoco.mj_stateSize(model, stateType));
+  try {
+    mujoco.mj_getState(model, data, state, stateType);
+    mujoco.mj_setState(model, previewData, state, stateType);
+    mujoco.mj_forward(model, previewData);
+    const predictions: WorkerSnapshot[] = [];
+    let predictedStep = physicsStep;
+    for (let actionIndex = 0; actionIndex < actions.length; actionIndex += 1) {
+      previewData.ctrl.set(toSo101Controls(actions[actionIndex]));
+      for (let index = 0; index < Math.max(1, Math.min(34, stepsPerAction)); index += 1) {
+        mujoco.mj_step(model, previewData);
+        predictedStep += 1;
+      }
+      mujoco.mj_kinematics(model, previewData);
+      mujoco.mj_camlight(model, previewData);
+      predictions.push(snapshot(previewData, predictedStep));
+    }
+    send({ type: "policy-preview", snapshots: predictions, firstActionTick, source: "deterministic-stub" });
+  } finally {
+    previewData.delete();
+  }
 }
 
 async function initialize(assetBaseUrl: string): Promise<void> {
@@ -135,7 +166,10 @@ function reset(nextSession: number): void {
   physicsStep = 0;
   timeBudget = 0;
   dragTarget = null;
+  pendingChunk = null;
+  lastAppliedChunkIndex = -1;
   lastAction = toSo101Controls([0, -60, 60, 35, 0, 30]);
+  lastPolicyValues = [0, -60, 60, 35, 0, 30];
   mujoco.mj_resetData(model, data);
   for (let index = 0; index < jointNames.length; index += 1) {
     const joint = model.jnt(jointNames[index]);
@@ -151,6 +185,18 @@ function advance(steps: number): void {
   const boundedSteps = Math.max(0, Math.min(25, steps));
   const cube = data.body("red_cube");
   for (let index = 0; index < boundedSteps; index += 1) {
+    const currentTick = Math.floor(physicsStep * PHYSICS_DT * CONTROL_HZ + 1e-10);
+    const upcomingTick = Math.floor((physicsStep + 1) * PHYSICS_DT * CONTROL_HZ + 1e-10);
+    if (pendingChunk && upcomingTick > currentTick) {
+      const selection = selectChunkAction(pendingChunk, upcomingTick, lastPolicyValues);
+      if (selection.kind === "apply" && selection.index !== lastAppliedChunkIndex) {
+        lastPolicyValues = selection.action;
+        lastAction = toSo101Controls(selection.action);
+        lastAppliedChunkIndex = selection.index;
+        data.ctrl.set(lastAction);
+        send({ type: "control-applied", requestedTick: pendingChunk.firstActionTick, appliedTick: upcomingTick, actionIndex: selection.index });
+      }
+    }
     data.xfrc_applied.fill(0);
     if (dragTarget) {
       const force = data.xfrc_applied;
@@ -190,6 +236,12 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     else if (request.type === "step" && model) step(request.elapsedSeconds);
     else if (request.type === "advance" && model) advance(request.steps);
     else if (request.type === "drag") dragTarget = request.target;
-    else if (request.type === "apply-action" && model) { lastAction = toSo101Controls(request.action); data.ctrl.set(lastAction); }
+    else if (request.type === "apply-action" && model) {
+      const chunk = request.chunk;
+      if (!Number.isInteger(chunk.firstActionTick) || !Number.isInteger(chunk.strideTicks) || chunk.firstActionTick < 0 || chunk.strideTicks < 1 || chunk.actions.length === 0 || chunk.actions.some((action) => action.length !== 6 || action.some((value) => !Number.isFinite(value)))) throw new Error("Invalid action chunk");
+      pendingChunk = chunk;
+      lastAppliedChunkIndex = -1;
+    }
+    else if (request.type === "preview-actions" && model) previewActions(request.actions, request.stepsPerAction, request.firstActionTick);
   } catch (error) { send({ type: "error", message: error instanceof Error ? error.message : String(error) }); }
 };

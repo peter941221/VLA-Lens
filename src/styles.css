@@ -50,6 +50,8 @@ input[type="range"] { width: 100%; accent-color: #73b9a5; }
 .signal-controls label { display: inline-flex; align-items: center; gap: 7px; }
 input[type="checkbox"] { accent-color: #73b9a5; }
 .signal-controls select { min-width: 76px; border: 1px solid #3a4248; border-radius: 4px; color: #e8ecef; background: #22272b; padding: 5px 7px; }
+.task-control { display: grid; gap: 6px; margin-top: 12px; color: #b7c0c4; font-size: 12px; }
+.task-control input { min-width: 0; border: 1px solid #3a4248; border-radius: 4px; color: #e8ecef; background: #22272b; padding: 7px 8px; }
 .log { max-height: 116px; overflow: auto; color: #7f8a91; font: 11px "Space Mono", monospace; }
 .log div { padding: 3px 0; border-bottom: 1px solid #22272b; }
 .footer { display: flex; align-items: center; justify-content: space-between; padding: 0 24px; border-top: 1px solid #2a2f33; color: #7f8a91; font-size: 11px; background: #171a1d; }

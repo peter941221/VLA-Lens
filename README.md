@@ -18,3 +18,7 @@ Use `Load replay` in the workbench to open a JSON package exported by `Export sa
 `Play` advances the 2 ms MuJoCo physics clock; it does not move the arm because no policy controller is connected yet. To perturb the fixture, press and drag the red cube in the main viewport, then release it. `Step` advances one physics step, `Reset scene` restores the initial pose, and the timeline controls recorded observations after a replay package is loaded.
 
 The local technical design and development plan is kept outside the public source tree; the public implementation exposes the validated replay contract through `src/replay.ts` and the Phase 002 tests.
+
+Phase 003 adds a deterministic policy stub, a 30 Hz action-chunk queue, delayed-action application logging, and `Preview future`. The preview rolls each action chunk forward in an isolated MuJoCo state and draws three predicted robot poses. This validates the control and latency path; it is not a trained SmolVLA policy. The task text field is reserved for the future SmolVLA bridge and is intentionally not consumed by the stub.
+
+SmolVLA requires a Python LeRobot environment and a task-specific fine-tuned checkpoint. The current WSL2 environment has Python 3.12 but no PyTorch or LeRobot, so real model inference is not enabled yet. The official setup requires the LeRobot SmolVLA extra and recommends task demonstrations before rollout: https://huggingface.co/docs/lerobot/smolvla
