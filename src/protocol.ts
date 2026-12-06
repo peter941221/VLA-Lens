@@ -27,4 +27,4 @@ export type WorkerMessage = WorkerSnapshot | {
   sessionId: number;
   model: string;
   meshes: { id: number; positions: Float32Array; indices: Uint32Array }[];
-} | { type: "error"; message: string };
+} | { type: "error" | "warning"; message: string };

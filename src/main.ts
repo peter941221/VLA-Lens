@@ -188,6 +188,7 @@ worker.onmessage = (event: MessageEvent<WorkerMessage>) => {
   }
   if (message.type === "snapshot") { snapshots.push(message); if (snapshots.length > 500) snapshots.shift(); updateScene(message); }
   if (message.type === "error") { statusElement.textContent = "worker error"; addLog(message.message); }
+  if (message.type === "warning") addLog(message.message);
 };
 worker.onerror = (event) => { statusElement.textContent = "worker load error"; addLog(`worker: ${event.message}`); };
 

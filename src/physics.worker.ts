@@ -34,9 +34,9 @@ function tuple(source: ArrayLike<number>): number[] { return Array.from(source);
 
 function assertReferences(): void {
   const required = [
-    ...["red_cube", "green_cube", "blue_cube", "yellow_cube"].map((name) => [mujoco.mjtObj.mjOBJ_BODY, name] as const),
-    ...jointNames.map((name) => [mujoco.mjtObj.mjOBJ_JOINT, name] as const),
-    [mujoco.mjtObj.mjOBJ_CAMERA, "front"], [mujoco.mjtObj.mjOBJ_CAMERA, "wrist_cam"],
+    ...["red_cube", "green_cube", "blue_cube", "yellow_cube"].map((name) => [mujoco.mjtObj.mjOBJ_BODY.value, name] as const),
+    ...jointNames.map((name) => [mujoco.mjtObj.mjOBJ_JOINT.value, name] as const),
+    [mujoco.mjtObj.mjOBJ_CAMERA.value, "front"], [mujoco.mjtObj.mjOBJ_CAMERA.value, "wrist_cam"],
   ];
   for (const [kind, name] of required) if (mujoco.mj_name2id(model, kind, name) < 0) throw new Error(`Fixture model is missing required element: ${name}`);
 }
@@ -165,7 +165,7 @@ function step(elapsedSeconds: number): void {
   if (steps > 25) {
     timeBudget = 0;
     advance(25);
-    send({ type: "error", message: `Physics catch-up limited to 25 steps after ${elapsedSeconds.toFixed(3)} s frame` });
+    send({ type: "warning", message: `Physics catch-up limited to 25 steps after ${elapsedSeconds.toFixed(3)} s frame` });
     return;
   }
   timeBudget -= steps * PHYSICS_DT;
