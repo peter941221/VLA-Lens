@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hasVisibleCameraContent } from "../src/camera.ts";
+import { getExactCameraImages, hasVisibleCameraContent } from "../src/camera.ts";
 
 test("rejects a black camera readback even when the alpha channel is opaque", () => {
   const pixels = new Uint8Array(640 * 480 * 4);
@@ -17,4 +17,16 @@ test("accepts camera frames with enough visible RGB pixels", () => {
 
 test("rejects malformed RGBA buffers", () => {
   assert.equal(hasVisibleCameraContent(new Uint8Array([0, 0, 0])), false);
+});
+
+test("only returns the camera pair captured for the exact observation tick", () => {
+  const images = new Map([
+    ["3-100", { front: "old-front", wrist: "old-wrist" }],
+    ["3-102", { front: "current-front", wrist: "current-wrist" }],
+    ["4-102", { front: "next-session-front", wrist: "next-session-wrist" }],
+  ]);
+
+  assert.deepEqual(getExactCameraImages(images, 3, 102), images.get("3-102"));
+  assert.equal(getExactCameraImages(images, 3, 101), undefined);
+  assert.equal(getExactCameraImages(images, 2, 102), undefined);
 });

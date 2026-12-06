@@ -9,3 +9,11 @@ export function hasVisibleCameraContent(pixels: Uint8Array): boolean {
   }
   return false;
 }
+
+export function getExactCameraImages<T>(
+  history: ReadonlyMap<string, T>,
+  sessionId: number,
+  physicsStep: number,
+): T | undefined {
+  return history.get(`${sessionId}-${physicsStep}`);
+}

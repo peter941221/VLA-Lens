@@ -6,7 +6,7 @@ import { CONTROL_HZ, PHYSICS_DT, type WorkerMessage, type WorkerSnapshot, type W
 import { computeDeterministicAction } from "./policy";
 import { projectMujocoPoint } from "./projection";
 import { validateReplayEpisode, type ReplayObservation } from "./replay";
-import { hasVisibleCameraContent } from "./camera";
+import { getExactCameraImages, hasVisibleCameraContent } from "./camera";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 if (!app) throw new Error("Application root is missing");
@@ -101,16 +101,16 @@ function snapshotToPolicyState(snapshot: WorkerSnapshot): number[] {
 
 async function requestSmolVlaChunk(snapshot: WorkerSnapshot, firstActionTick: number): Promise<void> {
   if (smolVlaInFlight) return;
-  const exactImageKey = `${snapshot.sessionId}-${snapshot.physicsStep}`;
-  const cameraImages = cameraImageHistory.get(exactImageKey) ?? [...cameraImageHistory.entries()]
-    .filter(([key]) => key.startsWith(`${snapshot.sessionId}-`))
-    .at(-1)?.[1];
-  if (!cameraImages) {
-    policyStatus.textContent = "policy: waiting for valid front and wrist camera frames";
-    return;
-  }
   smolVlaInFlight = true;
   try {
+    // Capture after the policy observation is selected so the image and joint
+    // state describe the same MuJoCo tick.
+    await drawCameras(snapshot);
+    const cameraImages = getExactCameraImages(cameraImageHistory, snapshot.sessionId, snapshot.physicsStep);
+    if (!cameraImages) {
+      policyStatus.textContent = "policy: waiting for valid front and wrist camera frames";
+      return;
+    }
     const response = await fetch("http://127.0.0.1:8765/predict", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state: snapshotToPolicyState(snapshot), front: cameraImages.front, wrist: cameraImages.wrist, task: taskInstruction.value, applyTick: firstActionTick }) });
     const result = await response.json() as { actions?: number[][]; source?: string; latencyMs?: number; error?: string; firstActionTick?: number; controlEnabled?: boolean };
     if (!response.ok || !result.actions?.length) throw new Error(result.error ?? `bridge returned ${response.status}`);
@@ -369,7 +369,10 @@ async function renderCameras(snapshot: WorkerSnapshot): Promise<void> {
         continue;
       }
       const pose = snapshot.cameras[cameraName];
-      if (!pose) continue;
+      if (!pose) {
+        hasRealCameraImages = false;
+        continue;
+      }
       const cameraObject = cameraFromSnapshot(snapshot, cameraName);
       const target = cameraTargets.get(cameraName)!;
       const nonAttachedCamera = cameraName === "front" ? "wrist" : "front";
