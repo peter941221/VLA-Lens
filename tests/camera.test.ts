@@ -33,7 +33,17 @@ test("only returns the camera pair captured for the exact observation tick", () 
 });
 
 test("requires the cube to be fully inside and above the box floor", () => {
-  assert.equal(isRedCubePlaced({ red_cube: { position: [0.22, 0.125, 0.02] }, box: { position: [0.22, 0.125, 0] } }), true);
-  assert.equal(isRedCubePlaced({ red_cube: { position: [0.27, 0.125, 0.02] }, box: { position: [0.22, 0.125, 0] } }), false);
-  assert.equal(isRedCubePlaced({ red_cube: { position: [0.22, 0.125, 0.01] }, box: { position: [0.22, 0.125, 0] } }), false);
+  const releasedJaws = { Fixed_Jaw: { position: [0.4, 0.3, 0.1] as [number, number, number] }, Moving_Jaw: { position: [0.4, 0.3, 0.1] as [number, number, number] } };
+  assert.equal(isRedCubePlaced({ ...releasedJaws, red_cube: { position: [0.22, 0.125, 0.02] }, box: { position: [0.22, 0.125, 0] } }), true);
+  assert.equal(isRedCubePlaced({ ...releasedJaws, red_cube: { position: [0.27, 0.125, 0.02] }, box: { position: [0.22, 0.125, 0] } }), false);
+  assert.equal(isRedCubePlaced({ ...releasedJaws, red_cube: { position: [0.22, 0.125, 0.01] }, box: { position: [0.22, 0.125, 0] } }), false);
+});
+
+test("does not report placement while either jaw remains next to the cube", () => {
+  assert.equal(isRedCubePlaced({
+    red_cube: { position: [0.22, 0.125, 0.02] },
+    box: { position: [0.22, 0.125, 0] },
+    Fixed_Jaw: { position: [0.22, 0.125, 0.03] },
+    Moving_Jaw: { position: [0.4, 0.3, 0.1] },
+  }), false);
 });
