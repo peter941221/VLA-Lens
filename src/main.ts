@@ -7,6 +7,7 @@ import { computeDeterministicAction } from "./policy";
 import { projectMujocoPoint } from "./projection";
 import { validateReplayEpisode, type ReplayObservation } from "./replay";
 import { getExactCameraImages, hasVisibleCameraContent } from "./camera";
+import { isRedCubePlaced } from "./task";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 if (!app) throw new Error("Application root is missing");
@@ -17,7 +18,7 @@ app.innerHTML = `
     <main class="workspace">
       <section class="viewport"><div id="viewport"></div><div class="viewport-label">SCENE / SO-100 TABLETOP</div></section>
       <aside class="panel">
-        <section><h1>Replay fixture</h1><p>The timing test moves the SO-100 through synthetic action chunks. It does not solve the pick-and-place task. Task motion requires a fine-tuned SO-100 SmolVLA checkpoint.</p><div class="button-row" style="margin-top:16px"><button class="primary" id="play" title="Pause simulation">Pause</button><button id="step" title="Advance one physics step">Step</button><button id="policy-toggle">Start timing test</button><button id="smolvla-toggle">Start SmolVLA</button><button id="policy-preview">Preview future</button><button id="reset">Reset scene</button><button id="record">Export sample</button><button id="load-replay">Load replay</button><input id="replay-file" type="file" accept="application/json" hidden /></div><label class="task-control">Task <input id="task-instruction" value="Pick up the red cube and place it in the green box." /></label><p id="policy-status" style="margin-top:10px">policy: off · task checkpoint not loaded</p></section>
+        <section><h1>Replay fixture</h1><p>The timing test moves the SO-100 through synthetic action chunks. It does not solve the pick-and-place task. Task motion requires a fine-tuned SO-100 SmolVLA checkpoint.</p><div class="button-row" style="margin-top:16px"><button class="primary" id="play" title="Pause simulation">Pause</button><button id="step" title="Advance one physics step">Step</button><button id="policy-toggle">Start timing test</button><button id="smolvla-toggle">Start SmolVLA</button><button id="policy-preview">Preview future</button><button id="reset">Reset scene</button><button id="record">Export sample</button><button id="load-replay">Load replay</button><input id="replay-file" type="file" accept="application/json" hidden /></div><label class="task-control">Task <input id="task-instruction" value="Pick up the red cube and place it in the green box." /></label><p id="policy-status" style="margin-top:10px">policy: off · task checkpoint not loaded</p><p id="task-status" style="margin-top:6px">task: placement not detected</p></section>
         <section><h2>Timeline</h2><div class="timeline"><div class="timeline-label"><span id="step-label">step 0</span><span id="time-label">0.000 s</span></div><input id="timeline" type="range" min="0" max="0" value="0" step="1" /></div><div class="readout"><div><dt>physics rate</dt><dd>${1 / PHYSICS_DT} Hz</dd></div><div><dt>control rate</dt><dd>${CONTROL_HZ} Hz</dd></div><div><dt>observations</dt><dd id="observation-label">0</dd></div><div><dt>session</dt><dd id="session-label">1</dd></div></div></section>
         <section><h2>Camera snapshots</h2><div class="camera-grid"><figure><canvas id="front-camera" width="640" height="480"></canvas><figcaption>front / 640 x 480</figcaption></figure><figure><canvas id="wrist-camera" width="640" height="480"></canvas><figcaption>wrist / 640 x 480</figcaption></figure></div><div class="signal-controls"><label><input id="signal-toggle" type="checkbox" checked /> Project calibration signal</label><select id="signal-camera" aria-label="Signal camera"><option value="front">front</option><option value="wrist">wrist</option></select><label><input id="ghost-toggle" type="checkbox" /> Next recorded pose</label><label><input id="policy-ghost-toggle" type="checkbox" /> Predicted timing path</label></div><p id="signal-label" style="margin-top:10px">signal: synthetic spatial calibration</p><p id="forecast-label" style="margin-top:6px">forecast: none</p></section>
         <section><h2>Event log</h2><div class="log" id="log"></div></section>
@@ -41,6 +42,7 @@ const signalCamera = document.querySelector<HTMLSelectElement>("#signal-camera")
 const ghostToggle = document.querySelector<HTMLInputElement>("#ghost-toggle")!;
 const policyGhostToggle = document.querySelector<HTMLInputElement>("#policy-ghost-toggle")!;
 const policyStatus = document.querySelector<HTMLElement>("#policy-status")!;
+const taskStatus = document.querySelector<HTMLElement>("#task-status")!;
 const forecastLabel = document.querySelector<HTMLElement>("#forecast-label")!;
 const taskInstruction = document.querySelector<HTMLInputElement>("#task-instruction")!;
 const smolVlaToggle = document.querySelector<HTMLButtonElement>("#smolvla-toggle")!;
@@ -64,6 +66,7 @@ let isSmolVlaEnabled = false;
 let smolVlaInFlight = false;
 let lastPolicyChunkStart = -1;
 let policyForecast: WorkerSnapshot[] = [];
+let placedSinceSimTime: number | null = null;
 let renderer: WebGPURenderer;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color("#0c0e10");
@@ -322,6 +325,12 @@ function updateScene(snapshot: WorkerSnapshot, forceCameraCapture = false): void
   timeline.value = String(selectedSnapshot);
   observationLabel.textContent = String(snapshots.length);
   sessionLabel.textContent = String(snapshot.sessionId);
+  if (isRedCubePlaced(snapshot.bodies)) placedSinceSimTime ??= snapshot.simTime;
+  else placedSinceSimTime = null;
+  const placedDuration = placedSinceSimTime === null ? 0 : Math.max(0, snapshot.simTime - placedSinceSimTime);
+  taskStatus.textContent = placedDuration >= 1
+    ? "task: red cube placed and stable"
+    : placedSinceSimTime !== null ? `task: placement candidate (${placedDuration.toFixed(1)}/1.0 s)` : "task: placement not detected";
   const now = performance.now();
   if (forceCameraCapture || now - lastAutomaticCameraCapture >= 100) {
     lastAutomaticCameraCapture = now;
@@ -513,7 +522,7 @@ document.querySelector<HTMLButtonElement>("#step")!.addEventListener("click", ()
     updateScene(snapshots[selectedSnapshot], true);
   } else send({ type: "advance", steps: 1 });
 });
-document.querySelector<HTMLButtonElement>("#reset")!.addEventListener("click", () => { sessionId += 1; snapshots.length = 0; cameraImageHistory.clear(); selectedSnapshot = 0; latest = undefined; replayMode = false; isPolicyEnabled = false; isSmolVlaEnabled = false; lastPolicyChunkStart = -1; policyForecast = []; policyStatus.textContent = "policy: off · local SmolVLA bridge not checked"; forecastLabel.textContent = "forecast: none"; signalLabel.textContent = "signal: synthetic spatial calibration"; for (const ghost of ghostGeometries.values()) ghost.visible = false; document.querySelector<HTMLButtonElement>("#play")!.textContent = "Pause"; document.querySelector<HTMLButtonElement>("#policy-toggle")!.textContent = "Start demo policy"; smolVlaToggle.textContent = "Start SmolVLA"; send({ type: "reset", sessionId }); addLog(`reset session ${sessionId}`); });
+document.querySelector<HTMLButtonElement>("#reset")!.addEventListener("click", () => { sessionId += 1; snapshots.length = 0; cameraImageHistory.clear(); selectedSnapshot = 0; latest = undefined; replayMode = false; isPolicyEnabled = false; isSmolVlaEnabled = false; lastPolicyChunkStart = -1; policyForecast = []; placedSinceSimTime = null; taskStatus.textContent = "task: placement not detected"; policyStatus.textContent = "policy: off · local SmolVLA bridge not checked"; forecastLabel.textContent = "forecast: none"; signalLabel.textContent = "signal: synthetic spatial calibration"; for (const ghost of ghostGeometries.values()) ghost.visible = false; document.querySelector<HTMLButtonElement>("#play")!.textContent = "Pause"; document.querySelector<HTMLButtonElement>("#policy-toggle")!.textContent = "Start demo policy"; smolVlaToggle.textContent = "Start SmolVLA"; send({ type: "reset", sessionId }); addLog(`reset session ${sessionId}`); });
 document.querySelector<HTMLButtonElement>("#policy-toggle")!.addEventListener("click", (event) => {
   if (replayMode) { addLog("reset the live scene before starting policy control"); return; }
   isPolicyEnabled = !isPolicyEnabled;

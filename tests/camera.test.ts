@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { getExactCameraImages, hasVisibleCameraContent } from "../src/camera.ts";
+import { isRedCubePlaced } from "../src/task.ts";
 
 test("rejects a black camera readback even when the alpha channel is opaque", () => {
   const pixels = new Uint8Array(640 * 480 * 4);
@@ -29,4 +30,10 @@ test("only returns the camera pair captured for the exact observation tick", () 
   assert.deepEqual(getExactCameraImages(images, 3, 102), images.get("3-102"));
   assert.equal(getExactCameraImages(images, 3, 101), undefined);
   assert.equal(getExactCameraImages(images, 2, 102), undefined);
+});
+
+test("requires the cube to be fully inside and above the box floor", () => {
+  assert.equal(isRedCubePlaced({ red_cube: { position: [0.22, 0.125, 0.02] }, box: { position: [0.22, 0.125, 0] } }), true);
+  assert.equal(isRedCubePlaced({ red_cube: { position: [0.27, 0.125, 0.02] }, box: { position: [0.22, 0.125, 0] } }), false);
+  assert.equal(isRedCubePlaced({ red_cube: { position: [0.22, 0.125, 0.01] }, box: { position: [0.22, 0.125, 0] } }), false);
 });
