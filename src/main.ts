@@ -96,16 +96,8 @@ function updateGeometries(snapshot: WorkerSnapshot): void {
       const material = createProjectiveMaterial(baseColor);
       const mesh = new THREE.Mesh(makeGeometry(pose.type, pose.size, pose.meshId), material);
       mesh.name = `geom-${pose.id}`;
-      if (pose.bodyName === "red_cube") {
-        let pickGroup = objects.get("red_cube") as THREE.Group | undefined;
-        if (!pickGroup) {
-          pickGroup = new THREE.Group();
-          pickGroup.name = "red_cube";
-          objects.set("red_cube", pickGroup);
-          scene.add(pickGroup);
-        }
-        pickGroup.add(mesh);
-      } else scene.add(mesh);
+      scene.add(mesh);
+      if (pose.bodyName === "red_cube" && !objects.has("red_cube")) objects.set("red_cube", mesh);
       geometryObjects.set(pose.id, mesh);
     }
     const object = geometryObjects.get(pose.id)!;
@@ -475,7 +467,10 @@ viewport.addEventListener("pointerdown", (event) => {
   updatePointerRay(event);
   const target = objects.get("red_cube");
   const hit = target ? raycaster.intersectObject(target, true)[0] : undefined;
-  if (!hit) return;
+  if (!hit) {
+    addLog(target ? "drag ignored: press directly on red_cube" : "drag unavailable: red_cube mesh is not ready");
+    return;
+  }
   dragActive = true;
   viewport.classList.add("dragging");
   viewport.setPointerCapture(event.pointerId);
