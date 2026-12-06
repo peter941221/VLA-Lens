@@ -108,8 +108,9 @@ async function requestSmolVlaChunk(snapshot: WorkerSnapshot, firstActionTick: nu
     const front = document.querySelector<HTMLCanvasElement>("#front-camera")!.toDataURL("image/jpeg", 0.9);
     const wrist = document.querySelector<HTMLCanvasElement>("#wrist-camera")!.toDataURL("image/jpeg", 0.9);
     const response = await fetch("http://127.0.0.1:8765/predict", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state: snapshotToPolicyState(snapshot), front, wrist, task: taskInstruction.value, applyTick: firstActionTick }) });
-    const result = await response.json() as { actions?: number[][]; source?: string; latencyMs?: number; error?: string; firstActionTick?: number };
+    const result = await response.json() as { actions?: number[][]; source?: string; latencyMs?: number; error?: string; firstActionTick?: number; controlEnabled?: boolean };
     if (!response.ok || !result.actions?.length) throw new Error(result.error ?? `bridge returned ${response.status}`);
+    if (!result.controlEnabled) throw new Error("checkpoint is diagnostic-only; fine-tune a task checkpoint before control");
     const appliedTick = Number.isInteger(result.firstActionTick) ? result.firstActionTick! : firstActionTick;
     send({ type: "apply-action", chunk: { firstActionTick: appliedTick, strideTicks: 1, actions: result.actions } });
     send({ type: "preview-actions", actions: result.actions.slice(0, 12), firstActionTick: appliedTick, stepsPerAction: Math.round(500 / CONTROL_HZ) });
@@ -525,7 +526,7 @@ document.querySelector<HTMLButtonElement>("#policy-toggle")!.addEventListener("c
 smolVlaToggle.addEventListener("click", async () => {
   if (replayMode) { addLog("reset the live scene before starting SmolVLA"); return; }
   if (isSmolVlaEnabled) { isSmolVlaEnabled = false; smolVlaToggle.textContent = "Start SmolVLA"; policyStatus.textContent = "policy: off · SmolVLA stopped"; addLog("SmolVLA stopped"); return; }
-  try { const health = await fetch("http://127.0.0.1:8765/health"); if (!health.ok) throw new Error(`bridge returned ${health.status}`); } catch (error) { policyStatus.textContent = "policy: SmolVLA bridge unavailable"; addLog(`SmolVLA health check: ${error instanceof Error ? error.message : String(error)}`); return; }
+  try { const health = await fetch("http://127.0.0.1:8765/health"); const details = await health.json() as { controlEnabled?: boolean; model?: string }; if (!health.ok) throw new Error(`bridge returned ${health.status}`); if (!details.controlEnabled) throw new Error(`${details.model ?? "checkpoint"} is diagnostic-only; fine-tune a task checkpoint before control`); } catch (error) { policyStatus.textContent = "policy: SmolVLA diagnostic-only"; addLog(`SmolVLA health check: ${error instanceof Error ? error.message : String(error)}`); return; }
   isPolicyEnabled = false; isSmolVlaEnabled = true; lastPolicyChunkStart = -1; smolVlaToggle.textContent = "Stop SmolVLA"; document.querySelector<HTMLButtonElement>("#policy-toggle")!.textContent = "Start demo policy"; policyStatus.textContent = "policy: SmolVLA bridge connected · waiting for action"; addLog(`SmolVLA started: ${taskInstruction.value}`);
 });
 document.querySelector<HTMLButtonElement>("#policy-preview")!.addEventListener("click", () => {

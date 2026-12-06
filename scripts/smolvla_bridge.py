@@ -30,6 +30,7 @@ HOST = "127.0.0.1"
 PORT = int(os.environ.get("VLA_LENS_SMOLVLA_PORT", "8765"))
 MODEL_ID = os.environ.get("VLA_LENS_SMOLVLA_MODEL", "lerobot/smolvla_base")
 DEVICE = torch.device(os.environ.get("VLA_LENS_SMOLVLA_DEVICE", "cuda" if torch.cuda.is_available() else "cpu"))
+CONTROL_ENABLED = os.environ.get("VLA_LENS_ENABLE_POLICY_CONTROL", "0") == "1" and MODEL_ID != "lerobot/smolvla_base"
 JOINT_NAMES = ["main_shoulder_pan", "main_shoulder_lift", "main_elbow_flex", "main_wrist_flex", "main_wrist_roll", "main_gripper"]
 
 ACTION_FEATURE = {"dtype": "float32", "shape": (6,), "names": JOINT_NAMES}
@@ -78,6 +79,7 @@ def predict(payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "source": MODEL_ID,
         "device": str(DEVICE),
+        "controlEnabled": CONTROL_ENABLED,
         "latencyMs": round((time.perf_counter() - started) * 1000, 3),
         "firstActionTick": payload.get("applyTick"),
         "actions": action_chunk[0].tolist(),
@@ -102,7 +104,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         if self.path == "/health":
-            self._send(200, {"status": "ready", "model": MODEL_ID, "device": str(DEVICE)})
+            self._send(200, {"status": "ready", "model": MODEL_ID, "device": str(DEVICE), "controlEnabled": CONTROL_ENABLED})
         else:
             self._send(404, {"error": "not found"})
 
