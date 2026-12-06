@@ -28,7 +28,7 @@ try {
     assert.ok(mujoco.mj_name2id(compiledModel, mujoco.mjtObj.mjOBJ_JOINT.value, name) >= 0, `missing joint ${name}`);
     assert.ok(mujoco.mj_name2id(compiledModel, mujoco.mjtObj.mjOBJ_ACTUATOR.value, name) >= 0, `missing actuator ${name}`);
   }
-  for (const name of ["red_cube", "green_cube", "blue_cube", "yellow_cube", "Base", "Moving_Jaw"]) {
+  for (const name of ["red_cube", "green_cube", "blue_cube", "yellow_cube", "box", "Base", "Rotation_Pitch", "Upper_Arm", "Lower_Arm", "Wrist_Pitch_Roll", "Fixed_Jaw", "Moving_Jaw"]) {
     assert.ok(mujoco.mj_name2id(compiledModel, mujoco.mjtObj.mjOBJ_BODY.value, name) >= 0, `missing body ${name}`);
   }
   for (const name of ["front", "wrist_cam"]) {
