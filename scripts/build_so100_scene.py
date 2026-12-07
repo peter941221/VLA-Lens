@@ -38,7 +38,10 @@ if base is None:
     raise RuntimeError("SO-100 robot body is missing")
 # Fitted from episode 0 contact states (even frames), validated on odd frames:
 # median jaw residual 3.03 cm, P90 5.78 cm.
-base.set("pos", "-0.138 -0.094 -0.006")
+# Full episode 0 replay showed the original mount was 60 mm too low: the jaw
+# entered the tabletop during the lift. The calibrated fixture mount is 60 mm
+# higher and yields stable two-sided contact through the lift and transport.
+base.set("pos", "-0.138 -0.094 0.054")
 # Menagerie's native base faces away from the tabletop task. The SO-100
 # follower profile rotates the assembly +90 degrees around Z to face the work
 # area, which is also the orientation used by the demonstrations.

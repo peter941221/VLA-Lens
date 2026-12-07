@@ -116,7 +116,7 @@
       <freejoint />
       <geom class="cube" material="yellow_wood" />
     </body>
-    <body name="box" pos="0.22 0.125 0">
+    <body name="box" pos="-0.007 0.108 0">
       <geom class="box_wall" size="0.049 0.049 0.002" pos="0 0 0.002" />
       <geom class="box_wall" size="0.002 0.049 0.0175" pos="0.047 0 0.0175" />
       <geom class="box_wall" size="0.002 0.049 0.0175" pos="-0.047 0 0.0175" />
@@ -125,7 +125,7 @@
     </body>
     <camera name="front" pos="0.5 0 0.2" xyaxes="0 1 0 -0.493 0 0.87" fovy="60" />
     <camera name="top" pos="0.2 0 0.48" xyaxes="0 -1 0 1 0 0" fovy="60" />
-    <body name="Base" childclass="so_arm100" pos="-0.138 -0.094 -0.006" quat="0.70710678 0 0 0.70710678">
+    <body name="Base" childclass="so_arm100" pos="-0.138 -0.094 0.054" quat="0.70710678 0 0 0.70710678">
       <geom type="mesh" mesh="Base" class="visual" />
       <geom type="mesh" mesh="Base_Motor" class="motor_visual" />
       <geom type="mesh" mesh="Base" class="collision" />

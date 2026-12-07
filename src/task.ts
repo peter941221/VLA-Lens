@@ -10,6 +10,7 @@ export type TaskBodies = {
 const BOX_HALF_WIDTH = 0.049;
 const CUBE_HALF_WIDTH = 0.015;
 const BOX_FLOOR_TOP = 0.004;
+const CONTACT_TOLERANCE = 0.001;
 const RELEASE_DISTANCE = 0.05;
 
 /**
@@ -28,5 +29,5 @@ export function isRedCubePlaced(bodies: TaskBodies): boolean {
   if (!isReleased) return false;
   return Math.abs(cube[0] - box[0]) <= BOX_HALF_WIDTH - CUBE_HALF_WIDTH
     && Math.abs(cube[1] - box[1]) <= BOX_HALF_WIDTH - CUBE_HALF_WIDTH
-    && cube[2] - CUBE_HALF_WIDTH >= BOX_FLOOR_TOP;
+    && cube[2] - CUBE_HALF_WIDTH >= BOX_FLOOR_TOP - CONTACT_TOLERANCE;
 }

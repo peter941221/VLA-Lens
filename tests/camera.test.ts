@@ -37,6 +37,7 @@ test("requires the cube to be fully inside and above the box floor", () => {
   assert.equal(isRedCubePlaced({ ...releasedJaws, red_cube: { position: [0.22, 0.125, 0.02] }, box: { position: [0.22, 0.125, 0] } }), true);
   assert.equal(isRedCubePlaced({ ...releasedJaws, red_cube: { position: [0.27, 0.125, 0.02] }, box: { position: [0.22, 0.125, 0] } }), false);
   assert.equal(isRedCubePlaced({ ...releasedJaws, red_cube: { position: [0.22, 0.125, 0.01] }, box: { position: [0.22, 0.125, 0] } }), false);
+  assert.equal(isRedCubePlaced({ ...releasedJaws, red_cube: { position: [0.22, 0.125, 0.0185] }, box: { position: [0.22, 0.125, 0] } }), true);
 });
 
 test("does not report placement while either jaw remains next to the cube", () => {

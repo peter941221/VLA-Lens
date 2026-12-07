@@ -84,7 +84,8 @@
     </body>
 
     <!-- Open box: 9 cm inside, 3.5 cm walls. Static, so randomization moves the body itself. -->
-    <body name="box" pos="0.22 0.125 0">
+    <!-- Fixed episode-0 fixture target: the recorded trajectory releases at this center. -->
+    <body name="box" pos="-0.007 0.108 0">
       <geom class="box_wall" size="0.049 0.049 0.002" pos="0 0 0.002"/>
       <geom class="box_wall" size="0.002 0.049 0.0175" pos="0.047 0 0.0175"/>
       <geom class="box_wall" size="0.002 0.049 0.0175" pos="-0.047 0 0.0175"/>

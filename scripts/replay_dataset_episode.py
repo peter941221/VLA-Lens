@@ -33,10 +33,17 @@ def main() -> None:
     parser.add_argument("--frames", type=int, default=300)
     parser.add_argument("--actuator-kp", type=float, help="temporary position-servo gain override")
     parser.add_argument("--force-limit", type=float, help="temporary symmetric actuator force limit override")
+    parser.add_argument("--base-z-offset", type=float, default=0.0, help="temporary world-Z offset for the robot base")
+    parser.add_argument("--box-position", nargs=3, type=float, metavar=("X", "Y", "Z"), help="temporary world position for the target box")
     args = parser.parse_args()
 
     dataset = LeRobotDataset("lerobot/svla_so100_pickplace", root=args.root, episodes=[args.episode], revision=args.revision, download_videos=False)
     model = mujoco.MjModel.from_xml_path(str(args.scene))
+    if args.base_z_offset:
+        base_id = model.body("Base").id
+        model.body_pos[base_id, 2] += args.base_z_offset
+    if args.box_position is not None:
+        model.body_pos[model.body("box").id] = args.box_position
     if args.actuator_kp is not None:
         for actuator_id in range(model.nu):
             model.actuator_gainprm[actuator_id, 0] = args.actuator_kp
@@ -62,6 +69,9 @@ def main() -> None:
     minimum_contact_distance = float("inf")
     joint_errors = []
     diagnostics = {}
+    sampled_frames = {100, 110, 120, 130, 140, 149, 160, 170, 180, 190, 200, 220, 250, 280, 299, 330, 360, 400, 430, 453}
+    stable_placement_frames = 0
+    max_stable_placement_frames = 0
     count = min(args.frames, len(dataset))
     for index in range(count):
         target = to_controls(dataset[index]["action"].numpy())
@@ -92,17 +102,28 @@ def main() -> None:
         fixed_jaw_contact_frames += int("Fixed_Jaw" in contact_jaw_names)
         moving_jaw_contact_frames += int("Moving_Jaw" in contact_jaw_names)
         two_jaw_contact_frames += int(len(contact_jaw_names) == 2)
-        if index in (100, 110, 120, 130, 140, 149):
+        if index in sampled_frames:
             diagnostics[str(index)] = {
                 "desired": desired_state.round(2).tolist(),
                 "actual": actual_state.round(2).tolist(),
                 "jawPercent": float(dataset[index]["action"].numpy()[5]),
                 "cubeDistance": float(np.linalg.norm(data.body("Fixed_Jaw").xpos - data.body("red_cube").xpos)),
+                "cubePosition": data.body("red_cube").xpos.round(4).tolist(),
                 "jawContact": has_jaw_contact,
+                "contactJaws": sorted(contact_jaw_names),
             }
         cube = data.body("red_cube").xpos
         min_distance = min(min_distance, float(np.linalg.norm(data.body("Fixed_Jaw").xpos - cube)))
         max_height = max(max_height, float(cube[2]))
+        box = data.body("box").xpos
+        inside_box = abs(cube[0] - box[0]) <= 0.049 - 0.015 and abs(cube[1] - box[1]) <= 0.049 - 0.015
+        above_box_floor = cube[2] - 0.015 >= 0.004 - 0.001
+        released = all(np.linalg.norm(cube - data.body(name).xpos) >= 0.05 for name in ("Fixed_Jaw", "Moving_Jaw"))
+        if inside_box and above_box_floor and released:
+            stable_placement_frames += 1
+            max_stable_placement_frames = max(max_stable_placement_frames, stable_placement_frames)
+        else:
+            stable_placement_frames = 0
     print(json.dumps({
         "episode": args.episode,
         "frames": count,
@@ -118,7 +139,11 @@ def main() -> None:
         "jointTrackingP90Degrees": np.percentile(np.asarray(joint_errors), 90, axis=0).round(2).tolist() if joint_errors else None,
         "contactWindowDiagnostics": diagnostics,
         "cubeDisplacementM": float(np.linalg.norm(data.body("red_cube").xpos - cube_initial)),
+        "finalCubePositionM": data.body("red_cube").xpos.round(5).tolist(),
         "maxCubeHeightM": max_height,
+        "placementCandidateAtEnd": bool(inside_box and above_box_floor and released),
+        "maxStablePlacementFrames": max_stable_placement_frames,
+        "maxStablePlacementSeconds": max_stable_placement_frames / 30.0,
         "finalJointsDegrees": [float(np.rad2deg(data.qpos[model.jnt_qposadr[model.jnt(name).id]])) for name in JOINT_NAMES[:5]],
     }))
 
