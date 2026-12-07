@@ -96,11 +96,12 @@ def rollout(model: mujoco.MjModel, renderer: mujoco.Renderer, endpoint: str, sec
     decision_count = 0
     while sim_ticks < max_sim_ticks:
         renderer.update_scene(data, camera="top")
-        # MuJoCo's offscreen readback is bottom-origin; dataset tensors are
-        # top-origin, matching the browser's explicit row inversion.
-        front = np.flipud(renderer.render()).copy()
+        # mujoco.Renderer.render() already flips EGL/OSMesa readback to the
+        # top-origin image returned by the Python API. Do not flip it again:
+        # the browser WebGL path has a separate explicit row inversion.
+        front = renderer.render().copy()
         renderer.update_scene(data, camera="wrist_cam")
-        wrist = np.flipud(renderer.render()).copy()
+        wrist = renderer.render().copy()
         action_chunk, latency = call_bridge(endpoint, {
             "state": state_degrees(data, model),
             "front": image_url(front),
