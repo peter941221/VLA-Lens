@@ -20,6 +20,7 @@ function addFiles(directory) {
 
 addFiles(root);
 let compiledModel;
+let expertModel;
 let data;
 try {
   compiledModel = mujoco.MjModel.from_xml_string(xml, vfs);
@@ -54,9 +55,15 @@ try {
   }
   assert.ok(moved >= 4, "at least four SO-100 actuators must respond to nonzero controls");
   assert.ok(Array.from(data.cam_xpos).every(Number.isFinite), "camera poses must remain finite");
+  expertModel = mujoco.MjModel.from_xml_string(readFileSync(join(root, "whitebox_expert_scene.xml"), "utf8"), vfs);
+  for (const field of ["mesh_vert", "mesh_face", "geom_dataid", "geom_bodyid", "geom_type", "geom_size"]) {
+    assert.deepEqual(Array.from(expertModel[field]), Array.from(compiledModel[field]), `expert replay ${field} must match browser geometry`);
+  }
+  assert.equal(expertModel.actuator_gainprm[5 * 10], 5000, "recorded expert fixture must retain the historical Jaw gain");
   console.log(`MuJoCo WASM ${compiledModel.nbody} bodies, ${compiledModel.njnt} joints, ${compiledModel.ncam} cameras, ${compiledModel.nu} actuators; tested joint response from zero state.`);
 } finally {
   data?.delete();
+  expertModel?.delete();
   compiledModel?.delete();
   vfs.delete();
 }

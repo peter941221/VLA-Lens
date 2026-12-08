@@ -44,6 +44,33 @@ def render_camera(
     return renderer.render().copy()
 
 
+def infer_red_cube_position(image: np.ndarray, camera: mujoco.MjModel, data: mujoco.MjData) -> np.ndarray:
+    """Estimate the tabletop red-cube world position from the source top frame."""
+    mujoco.mj_forward(camera, data)
+    rgb = image.astype(np.float32) / (255.0 if image.max() > 1.5 else 1.0)
+    red, green, blue = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    mask = (red > 0.45) & (red > green * 1.45) & (red > blue * 1.30) & (green < 0.40)
+    y, x = np.where(mask & (np.indices(mask.shape)[0] > 100) & (np.indices(mask.shape)[0] < 420))
+    if len(x) < 20:
+        raise RuntimeError("could not locate a red cube in the source top frame")
+    camera_id = camera.camera("top").id
+    origin = data.cam_xpos[camera_id].copy()
+    rotation = data.cam_xmat[camera_id].reshape(3, 3)
+    focal = 480.0 / (2.0 * np.tan(np.deg2rad(camera.cam_fovy[camera_id]) / 2.0))
+    ray_camera = np.array([(float(x.mean()) - 320.0) / focal, (240.0 - float(y.mean())) / focal, -1.0])
+    ray_world = rotation @ ray_camera
+    if not np.isfinite(ray_world).all() or ray_world[2] >= -1e-8 or origin[2] <= 0.015:
+        raise ValueError("top camera ray does not intersect the cube-center plane in front of the camera")
+    scale = (0.015 - origin[2]) / ray_world[2]
+    return origin + scale * ray_world
+
+
+def set_cube_start(model: mujoco.MjModel, data: mujoco.MjData, position: np.ndarray) -> None:
+    # A free body's runtime position comes from qpos, not model.body_pos.
+    address = model.jnt_qposadr[model.body("red_cube").jntadr[0]]
+    data.qpos[address:address + 3] = position
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset-root", type=Path, required=True)
@@ -55,6 +82,7 @@ def main() -> None:
         default=Path("public/assets/so100/assembled_scene.xml"),
     )
     parser.add_argument("--episode", type=int, default=0)
+    parser.add_argument("--episodes", nargs="*", type=int, help="episode indices; overrides --episode")
     parser.add_argument("--frames", type=int)
     args = parser.parse_args()
 
@@ -64,11 +92,10 @@ def main() -> None:
     source = LeRobotDataset(
         "lerobot/svla_so100_pickplace",
         root=args.dataset_root,
-        episodes=[args.episode],
         revision=args.revision,
-        download_videos=False,
+        download_videos=bool(args.episodes),
     )
-    count = min(args.frames or len(source), len(source))
+    episode_indices = args.episodes if args.episodes else [args.episode]
     source_features = source.features
     features = {
         "action": deepcopy(source_features["action"]),
@@ -92,34 +119,41 @@ def main() -> None:
         image_writer_threads=4,
     )
     model = mujoco.MjModel.from_xml_path(str(args.scene))
-    data = mujoco.MjData(model)
-    initial_state = source[0]["observation.state"].numpy()
-    initial_controls = to_controls(initial_state)
-    for name, value in zip(JOINT_NAMES, initial_controls):
-        data.qpos[model.jnt_qposadr[model.jnt(name).id]] = value
-    data.ctrl[:] = initial_controls
-    mujoco.mj_forward(model, data)
     renderer = mujoco.Renderer(model, height=480, width=640)
 
     try:
-        for index in range(count):
-            output.add_frame(
-                {
-                    "observation.state": state_values(data, model),
-                    "action": source[index]["action"].numpy().astype(np.float32),
-                    "observation.images.camera1": render_camera(
-                        renderer, data, "top"
-                    ),
-                    "observation.images.camera2": render_camera(
-                        renderer, data, "wrist_cam"
-                    ),
-                    "task": TASK,
-                }
-            )
-            data.ctrl[:] = to_controls(source[index]["action"].numpy())
-            for _ in range(PHYSICS_STEPS_PER_ACTION):
-                mujoco.mj_step(model, data)
-        output.save_episode(parallel_encoding=True)
+        for episode in episode_indices:
+            if episode < 0 or episode >= source.num_episodes:
+                raise ValueError(f"episode {episode} is outside dataset range")
+            row = source.meta.episodes[episode]
+            start = int(row["dataset_from_index"])
+            stop = int(row["dataset_to_index"])
+            count = min(args.frames or (stop - start), stop - start)
+            data = mujoco.MjData(model)
+            if args.episodes:
+                source_top = source[start]["observation.images.top"].permute(1, 2, 0).numpy()
+                set_cube_start(model, data, infer_red_cube_position(source_top, model, data))
+            initial_state = source[start]["observation.state"].numpy()
+            initial_controls = to_controls(initial_state)
+            for name, value in zip(JOINT_NAMES, initial_controls):
+                data.qpos[model.jnt_qposadr[model.jnt(name).id]] = value
+            data.ctrl[:] = initial_controls
+            mujoco.mj_forward(model, data)
+            for offset in range(count):
+                index = start + offset
+                output.add_frame(
+                    {
+                        "observation.state": state_values(data, model),
+                        "action": source[index]["action"].numpy().astype(np.float32),
+                        "observation.images.camera1": render_camera(renderer, data, "top"),
+                        "observation.images.camera2": render_camera(renderer, data, "wrist_cam"),
+                        "task": TASK,
+                    }
+                )
+                data.ctrl[:] = to_controls(source[index]["action"].numpy())
+                for _ in range(PHYSICS_STEPS_PER_ACTION):
+                    mujoco.mj_step(model, data)
+            output.save_episode(parallel_encoding=True)
     finally:
         renderer.close()
         output.finalize()
@@ -129,8 +163,7 @@ def main() -> None:
     print(
         {
             "outputRoot": str(args.output_root),
-            "episode": args.episode,
-            "frames": count,
+            "episodes": episode_indices,
             "finalCubePositionM": cube.round(5).tolist(),
             "boxPositionM": box.round(5).tolist(),
         }

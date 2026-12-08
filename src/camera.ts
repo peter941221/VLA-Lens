@@ -17,3 +17,23 @@ export function getExactCameraImages<T>(
 ): T | undefined {
   return history.get(`${sessionId}-${physicsStep}`);
 }
+/** Keep temporary camera-pass scene mutations within one synchronous turn. */
+export function withRestoredScene<T>(render: () => T, restore: () => void): T {
+  try { return render(); } finally { restore(); }
+}
+
+/** Copy RGBA readback bytes into top-down canvas ImageData, flipping rows only for bottom-left origins (WebGL2). */
+export function copyReadbackPixelsToImageData(
+  pixels: Uint8Array,
+  width: number,
+  height: number,
+  flipVertical: boolean,
+  target: Uint8ClampedArray,
+): void {
+  const rowSize = width * 4;
+  for (let row = 0; row < height; row += 1) {
+    const sourceRow = flipVertical ? height - 1 - row : row;
+    const sourceStart = sourceRow * rowSize;
+    target.set(pixels.subarray(sourceStart, sourceStart + rowSize), row * rowSize);
+  }
+}

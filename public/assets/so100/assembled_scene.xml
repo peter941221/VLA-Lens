@@ -1,7 +1,7 @@
 <mujoco model="so100_tabletop">
   <compiler meshdir="assets/" angle="radian" />
   <statistic center="0.2 0 0.1" extent="0.6" />
-  <option cone="elliptic" impratio="10" />
+  <option cone="elliptic" impratio="10" integrator="implicitfast" />
   <visual>
     <headlight diffuse="0.35 0.35 0.35" ambient="0.2 0.2 0.2" specular="0 0 0" />
     <global azimuth="160" elevation="-20" />
@@ -44,17 +44,17 @@
   </asset>
   <default>
     <default class="cube">
-      <geom type="box" size="0.015 0.015 0.015" mass="0.01" condim="4" friction="1 0.03 0.003" solref="0.01 1" />
+      <geom type="box" size="0.015 0.015 0.015" mass="0.01" condim="4" friction="1 0.03 0.003" solref="0.005 1" solimp="0.95 0.99 0.001" />
     </default>
     <default class="box_wall">
-      <geom type="box" material="box" />
+      <geom type="box" material="box" solref="0.005 1" solimp="0.95 0.99 0.001" />
     </default>
     <default class="decor">
       <geom type="box" contype="0" conaffinity="0" />
     </default>
     <default class="so_arm100">
       <joint frictionloss="0.1" armature="0.1" />
-      <position kp="5000" dampratio="1" forcerange="-10000 10000" />
+      <position kp="5000" dampratio="1" forcerange="-25 25" />
       <default class="Rotation">
         <joint axis="0 1 0" range="-1.92 1.92" />
       </default>
@@ -72,6 +72,7 @@
       </default>
       <default class="Jaw">
         <joint axis="0 0 1" range="-0.174 1.75" />
+        <position kp="750" forcerange="-4 4" />
       </default>
       <default class="visual">
         <geom type="mesh" contype="0" conaffinity="0" density="0" group="2" material="white" />
@@ -82,7 +83,7 @@
       <default class="collision">
         <geom group="3" type="mesh" material="white" />
         <default class="finger_collision">
-          <geom type="box" solimp="2 1 0.01" solref="0.01 1" friction="1 0.005 0.0001" />
+          <geom type="box" solimp="0.95 0.99 0.001" solref="0.005 1" friction="1 0.005 0.0001" />
         </default>
       </default>
     </default>
@@ -90,7 +91,7 @@
   <worldbody>
     <light pos="0 0 3.5" dir="0 0 -1" directional="true" />
     <light pos="0.3 -0.4 0.8" dir="-0.3 0.5 -1" diffuse="0.25 0.25 0.25" castshadow="true" />
-    <geom name="table" type="box" size="0.40 0.40 0.015" pos="0.20 0 -0.015" material="table" />
+    <geom name="table" type="box" size="0.40 0.40 0.015" pos="0.20 0 -0.015" material="table" solref="0.005 1" solimp="0.95 0.99 0.001" />
     <geom class="decor" size="0.02 0.02 0.36" pos="0.56 0.36 -0.39" material="table_leg" />
     <geom class="decor" size="0.02 0.02 0.36" pos="0.56 -0.36 -0.39" material="table_leg" />
     <geom class="decor" size="0.02 0.02 0.36" pos="-0.16 0.36 -0.39" material="table_leg" />

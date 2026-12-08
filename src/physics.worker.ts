@@ -1,6 +1,6 @@
 import loadMujoco from "@mujoco/mujoco";
 import { toSo100Controls } from "./action";
-import { transformMeshVertices } from "./mesh";
+import { convertMeshVertices } from "./mesh";
 import { selectChunkAction } from "./policy";
 import { CONTROL_HZ, PHYSICS_DT, type PolicyActionChunk, type WorkerMessage, type WorkerRequest, type WorkerSnapshot } from "./protocol";
 
@@ -88,7 +88,7 @@ function send(message: WorkerMessage): void {
   self.postMessage(message);
 }
 
-function previewActions(actions: number[][], stepsPerAction: number, firstActionTick: number): void {
+function previewActions(actions: number[][], stepsPerAction: number, firstActionTick: number, source = "deterministic-stub"): void {
   if (actions.length === 0 || actions.length > 12) throw new Error("Policy preview requires 1 to 12 actions");
   const previewData = new mujoco.MjData(model);
   const stateType = mujoco.mjtState.mjSTATE_INTEGRATION.value;
@@ -109,7 +109,7 @@ function previewActions(actions: number[][], stepsPerAction: number, firstAction
       mujoco.mj_camlight(model, previewData);
       predictions.push(snapshot(previewData, predictedStep));
     }
-    send({ type: "policy-preview", snapshots: predictions, firstActionTick, source: "deterministic-stub" });
+    send({ type: "policy-preview", snapshots: predictions, firstActionTick, source });
   } finally {
     previewData.delete();
   }
@@ -144,11 +144,7 @@ async function initialize(assetBaseUrl: string): Promise<void> {
     const faceEnd = faceStart + model.mesh_facenum[id] * 3;
     return {
       id,
-      positions: transformMeshVertices(
-        model.mesh_vert.subarray(vertexStart, vertexEnd),
-        model.mesh_pos.subarray(id * 3, id * 3 + 3),
-        model.mesh_quat.subarray(id * 4, id * 4 + 4),
-      ),
+      positions: convertMeshVertices(model.mesh_vert.subarray(vertexStart, vertexEnd)),
       indices: Uint32Array.from(model.mesh_face.subarray(faceStart, faceEnd)),
     };
   });
@@ -227,6 +223,6 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       pendingChunk = chunk;
       lastAppliedChunkIndex = -1;
     }
-    else if (request.type === "preview-actions" && model) previewActions(request.actions, request.stepsPerAction, request.firstActionTick);
+    else if (request.type === "preview-actions" && model) previewActions(request.actions, request.stepsPerAction, request.firstActionTick, request.source);
   } catch (error) { send({ type: "error", message: error instanceof Error ? error.message : String(error) }); }
 };

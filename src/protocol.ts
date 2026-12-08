@@ -9,7 +9,7 @@ export type WorkerRequest =
   | { type: "step"; elapsedSeconds: number }
   | { type: "advance"; steps: number }
   | { type: "apply-action"; chunk: PolicyActionChunk }
-  | { type: "preview-actions"; actions: number[][]; firstActionTick: number; stepsPerAction: number };
+  | { type: "preview-actions"; actions: number[][]; firstActionTick: number; stepsPerAction: number; source?: string };
 
 export type WorkerSnapshot = {
   type: "snapshot";

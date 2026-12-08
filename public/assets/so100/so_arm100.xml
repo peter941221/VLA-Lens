@@ -1,7 +1,7 @@
 <mujoco model="so_arm100">
   <compiler angle="radian" meshdir="assets/"/>
 
-  <option cone="elliptic" impratio="10"/>
+  <option cone="elliptic" impratio="10" integrator="implicitfast"/>
 
   <asset>
     <material name="white" rgba="1 1 1 1"/>
@@ -31,7 +31,7 @@
     <default class="so_arm100">
       <joint frictionloss="0.1" armature="0.1"/>
       <!-- Calibrated for the 2 ms physics / 30 Hz action boundary. -->
-      <position kp="5000" dampratio="1" forcerange="-10000 10000"/>
+      <position kp="5000" dampratio="1" forcerange="-25 25"/>
       <default class="Rotation">
         <joint axis="0 1 0" range="-1.92 1.92"/>
       </default>
@@ -49,6 +49,8 @@
       </default>
       <default class="Jaw">
         <joint axis="0 0 1" range="-0.174 1.75"/>
+        <!-- Limit the simulated closing torque independently of the arm servos. -->
+        <position kp="750" forcerange="-4 4"/>
       </default>
       <default class="visual">
         <geom type="mesh" contype="0" conaffinity="0" density="0" group="2" material="white"/>
@@ -59,7 +61,7 @@
       <default class="collision">
         <geom group="3" type="mesh" material="white"/>
         <default class="finger_collision">
-          <geom type="box" solimp="2 1 0.01" solref="0.01 1" friction="1 0.005 0.0001"/>
+          <geom type="box" solimp="0.95 0.99 0.001" solref="0.005 1" friction="1 0.005 0.0001"/>
         </default>
       </default>
     </default>

@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getExactCameraImages, hasVisibleCameraContent } from "../src/camera.ts";
+import { copyReadbackPixelsToImageData, getExactCameraImages, hasVisibleCameraContent, withRestoredScene } from "../src/camera.ts";
+
+test("camera capture restores the displayed pose before asynchronous readback", async () => {
+  let displayed = "latest";
+  const pending = withRestoredScene(() => { displayed = "capture"; return Promise.resolve("pixels"); }, () => { displayed = "latest"; });
+  assert.equal(displayed, "latest");
+  assert.equal(await pending, "pixels");
+  assert.throws(() => withRestoredScene(() => { displayed = "capture"; throw new Error("render failed"); }, () => { displayed = "latest"; }), /render failed/);
+  assert.equal(displayed, "latest");
+});
 import { isRedCubePlaced } from "../src/task.ts";
 
 test("rejects a black camera readback even when the alpha channel is opaque", () => {
@@ -47,4 +56,21 @@ test("does not report placement while either jaw remains next to the cube", () =
     Fixed_Jaw: { position: [0.22, 0.125, 0.03] },
     Moving_Jaw: { position: [0.4, 0.3, 0.1] },
   }), false);
+});
+
+test("copies WebGPU top-down readback without flipping and flips WebGL2 bottom-up readback", () => {
+  // 2x2 RGBA: row 0 = red, row 1 = blue
+  const pixels = new Uint8Array([
+    255, 0, 0, 255, 255, 0, 0, 255,
+    0, 0, 255, 255, 0, 0, 255, 255,
+  ]);
+  const webgpuTarget = new Uint8ClampedArray(pixels.length);
+  copyReadbackPixelsToImageData(pixels, 2, 2, false, webgpuTarget);
+  assert.deepEqual(Array.from(webgpuTarget.slice(0, 4)), [255, 0, 0, 255]);
+  assert.deepEqual(Array.from(webgpuTarget.slice(8, 12)), [0, 0, 255, 255]);
+
+  const webglTarget = new Uint8ClampedArray(pixels.length);
+  copyReadbackPixelsToImageData(pixels, 2, 2, true, webglTarget);
+  assert.deepEqual(Array.from(webglTarget.slice(0, 4)), [0, 0, 255, 255]);
+  assert.deepEqual(Array.from(webglTarget.slice(8, 12)), [255, 0, 0, 255]);
 });

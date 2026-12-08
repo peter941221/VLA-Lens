@@ -19,16 +19,22 @@ export function selectChunkAction(chunk: ActionChunk, applyTick: number, lastAct
   return { kind: "apply", index, action };
 }
 
-export function computeDeterministicAction(snapshot: WorkerSnapshot, controlTick: number): number[] {
-  const phase = controlTick * 0.18;
-  const redCube = snapshot.bodies.red_cube?.position ?? [0.23, 0, 0.03];
-  const targetOffset = clamp((redCube[1] - 0.02) * 90, -18, 18);
-  return [
-    targetOffset + Math.sin(phase) * 20,
-    -52 + Math.sin(phase * 0.7) * 12,
-    58 + Math.cos(phase * 0.7) * 12,
-    30 + Math.sin(phase * 0.5) * 10,
-    Math.cos(phase) * 24,
-    35 + (Math.sin(phase * 0.4) + 1) * 20,
-  ].map((value) => Number(value.toFixed(4)));
+const HOME_DEGREES = [0, -89.954, 89.954, 89.954, -89.954, 8.95] as const;
+
+export function computeDeterministicAction(snapshot: WorkerSnapshot, controlTick: number, startTick = 0): number[] {
+  const elapsedTicks = Math.max(0, controlTick - startTick);
+  const progress = clamp(elapsedTicks / 24, 0, 1);
+  const ramp = progress * progress * (3 - 2 * progress);
+  const phase = elapsedTicks * 0.14;
+  const redCube = snapshot.bodies.red_cube?.position ?? [0.2, -0.12, 0.015];
+  const targetOffset = clamp((redCube[1] + 0.12) * 90, -14, 14);
+  const desired = [
+    targetOffset + Math.sin(phase) * 16,
+    -64 + Math.sin(phase * 0.7) * 10,
+    72 + Math.cos(phase * 0.7) * 10,
+    60 + Math.sin(phase * 0.5) * 10,
+    -90 + Math.sin(phase) * 18,
+    24 + (Math.sin(phase * 0.4) + 1) * 16,
+  ];
+  return desired.map((target, index) => Number((HOME_DEGREES[index] + ramp * (target - HOME_DEGREES[index])).toFixed(4)));
 }
